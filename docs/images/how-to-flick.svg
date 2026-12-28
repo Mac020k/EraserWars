@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" role="img" aria-labelledby="t d" font-family="'M PLUS Rounded 1c', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <title id="t">How to flick an eraser</title>
+  <desc id="d">Three panels. Drag back from your eraser. Release while the swinging arrow points at a rival. The rival falls off the desk and loses one stock.</desc>
+  <defs>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f3bd78"/>
+      <stop offset="1" stop-color="#e2a05a"/>
+    </linearGradient>
+    <marker id="ink" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#2b2024"/>
+    </marker>
+    <marker id="pink" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#e8507f"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="420" rx="20" fill="#fff6ea"/>
+
+  <!-- 1. Drag back -->
+  <g>
+    <rect x="24" y="24" width="368" height="260" rx="14" fill="url(#wood)" stroke="#a86a2c" stroke-width="4"/>
+    <rect x="178" y="64" width="60" height="28" rx="6" fill="#4a86e8" stroke="#2b2024" stroke-width="4"/>
+    <rect x="178" y="146" width="60" height="28" rx="6" fill="#ee4a5f" stroke="#2b2024" stroke-width="4"/>
+    <path d="M208 184 V244" stroke="#2b2024" stroke-width="7" stroke-dasharray="4 11" stroke-linecap="round" marker-end="url(#ink)"/>
+    <path d="M222 226 l0 40 l10 -9 l8 17 l9 -4 l-8 -17 l14 -1 Z" fill="#fff" stroke="#2b2024" stroke-width="3.5" stroke-linejoin="round"/>
+  </g>
+
+  <!-- 2. Release on time -->
+  <g>
+    <rect x="416" y="24" width="368" height="260" rx="14" fill="url(#wood)" stroke="#a86a2c" stroke-width="4"/>
+    <path d="M600 214 L528 92 A142 142 0 0 1 672 92 Z" fill="#fff" fill-opacity="0.75"/>
+    <rect x="570" y="42" width="60" height="28" rx="6" fill="#4a86e8" stroke="#2b2024" stroke-width="4"/>
+    <path d="M600 206 V94" stroke="#2b2024" stroke-width="8" stroke-linecap="round" marker-end="url(#ink)"/>
+    <path d="M582 122 Q562 122 548 134" fill="none" stroke="#e8507f" stroke-width="5" stroke-linecap="round" marker-end="url(#pink)"/>
+    <path d="M618 122 Q638 122 652 134" fill="none" stroke="#e8507f" stroke-width="5" stroke-linecap="round" marker-end="url(#pink)"/>
+    <rect x="570" y="212" width="60" height="28" rx="6" fill="#ee4a5f" stroke="#2b2024" stroke-width="4"/>
+  </g>
+
+  <!-- 3. Knock off -->
+  <g>
+    <rect x="808" y="24" width="368" height="260" rx="14" fill="#f7dcb6" stroke="#a86a2c" stroke-width="4"/>
+    <path d="M810 122 H1040 V282 H822 A12 12 0 0 1 810 270 Z" fill="url(#wood)"/>
+    <path d="M810 122 H1040 V282" fill="none" stroke="#a86a2c" stroke-width="5"/>
+    <path d="M836 196 H908" stroke="#ee4a5f" stroke-opacity="0.45" stroke-width="16" stroke-linecap="round"/>
+    <rect x="916" y="182" width="60" height="28" rx="6" fill="#ee4a5f" stroke="#2b2024" stroke-width="4"/>
+    <path d="M990 196 l18 0 M986 178 l14 -12 M986 214 l14 12" stroke="#e8507f" stroke-width="6" stroke-linecap="round"/>
+    <path d="M1022 168 Q1092 96 1108 188" fill="none" stroke="#2b2024" stroke-width="5" stroke-dasharray="3 11" stroke-linecap="round"/>
+    <rect x="1080" y="206" width="60" height="28" rx="6" fill="#4a86e8" stroke="#2b2024" stroke-width="4" transform="rotate(38 1110 220)"/>
+    <text x="1112" y="92" text-anchor="middle" font-size="26" font-weight="800" fill="#e8507f">-1 stock</text>
+  </g>
+
+  <g font-size="27" font-weight="800" fill="#2b2024" text-anchor="middle">
+    <text x="208" y="330">1. Drag back</text>
+    <text x="600" y="330">2. Time the release</text>
+    <text x="992" y="330">3. Knock them off</text>
+  </g>
+  <g font-size="19" fill="#5b4a4f" text-anchor="middle">
+    <text x="208" y="362">Your eraser flies the other way.</text>
+    <text x="208" y="388">A longer drag hits harder.</text>
+    <text x="600" y="362">The arrow swings side to side.</text>
+    <text x="600" y="388">A longer drag swings it more.</text>
+    <text x="992" y="362">Every fall costs one stock,</text>
+    <text x="992" y="388">even when you fall by yourself.</text>
+  </g>
+</svg>
