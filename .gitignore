@@ -8,6 +8,7 @@
 /[Uu]ser[Ss]ettings/
 /[Mm]emoryCaptures/
 /[Rr]ecordings/
+*.meta
 
 # Package settings Unity recreates on open. The authored XR config lives in Assets/XR/Settings and Assets/XR/Loaders.
 /Assets/XRI/

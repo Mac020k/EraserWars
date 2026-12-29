@@ -12,6 +12,7 @@ EditorBuildSettings:
     path: Assets/KeshipinXr/Scenes/FlickMeter.unity
     guid: c5f7f980ca468184c873d44f6a9ac528
   m_configObjects:
+    UnityEditor.XR.OpenXR.Features.SpatialEntities.SpatialEntitiesSettings: {fileID: 11400000, guid: e03e891c08423fa40a14ac7fb4774872, type: 2}
     com.unity.xr.arfoundation.simulation_settings: {fileID: 11400000, guid: 4ab36f184224625488c7e1189c03b6fa, type: 2}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: 499e86b118c175445ab1ee5fa593c379, type: 2}
     com.unity.xr.openxr.settings4: {fileID: 11400000, guid: 451d1396780660a48aabe062b8dcff70, type: 2}
