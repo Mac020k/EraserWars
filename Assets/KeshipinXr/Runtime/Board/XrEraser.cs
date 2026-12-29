@@ -7,42 +7,69 @@ namespace KeshipinXr
         public const float Length = 0.043f;
         public const float Height = 0.011f;
         public const float Width = 0.017f;
+        const int Layer = 8;
+        const RigidbodyConstraints Flat = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
 
         public Rigidbody Body { get; private set; }
         public Transform Visual { get; private set; }
         public TrailRenderer Trail { get; private set; }
         public int Index { get; set; }
         public bool Fallen { get; private set; }
-        public bool OnIce { get; set; }
+        public bool OnIce { get; private set; }
+        public bool OverBoard { get; private set; }
+
+        /// <summary>Metres slid since the last launch or hit, in desk-friction units.</summary>
+        public float Slid { get; set; }
         public Color BaseColor { get; private set; }
 
         Renderer[] visualRenderers;
         Color[] restColors;
         MaterialPropertyBlock block;
         Vector3 visualRestScale;
+        float charge01;
         float flashUntil;
-        float squashUntil;
         float hitstopUntil;
-        Vector3 squashAxis = Vector3.forward;
-        PhysicsMaterial deskMaterial;
-        PhysicsMaterial iceMaterial;
-        BoxCollider box;
+        Pulse squash;
+        Pulse launch;
+        Pulse hop;
 
-        public void Build(int index, Color color, PhysicsMaterial desk, PhysicsMaterial ice)
+        /// <summary>A short Visual-only animation along one body axis.</summary>
+        struct Pulse
+        {
+            public Vector3 Axis;
+            public float Amount;
+            float start;
+            float seconds;
+
+            public Pulse(Vector3 axis, float amount, float start, float seconds)
+            {
+                Axis = axis;
+                Amount = amount;
+                this.start = start;
+                this.seconds = seconds;
+            }
+
+            public float Progress => seconds <= 0f ? 1f : Mathf.Clamp01((Time.unscaledTime - start) / seconds);
+        }
+
+        public void Build(int index, Color color)
         {
             Index = index;
             BaseColor = color;
-            deskMaterial = desk;
-            iceMaterial = ice;
             Body = gameObject.AddComponent<Rigidbody>();
             Body.mass = 0.02f;
-            Body.linearDamping = 0.85f;
-            Body.angularDamping = 0.8f;
+            Body.linearDamping = 0f;
+            Body.angularDamping = 0f;
+            Body.maxAngularVelocity = 100f;
+            Body.maxDepenetrationVelocity = 0.3f;
             Body.interpolation = RigidbodyInterpolation.Interpolate;
-            Body.collisionDetectionMode = CollisionDetectionMode.Continuous;
-            box = gameObject.AddComponent<BoxCollider>();
+            Body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            gameObject.layer = Layer;
+            var box = gameObject.AddComponent<BoxCollider>();
             box.size = new Vector3(Length, Height, Width);
-            box.sharedMaterial = deskMaterial;
+            box.contactOffset = 0.001f;
+            box.sharedMaterial = ShotPhysics.SlideMaterial;
+            box.excludeLayers = 1 << Layer;
 
             var model = XrVisuals.Instantiate(XrVisuals.Eraser, transform);
             if (model != null)
@@ -87,33 +114,80 @@ namespace KeshipinXr
         public void ResetPose(Vector3 world, Quaternion rotation)
         {
             Fallen = false;
-            OnIce = false;
+            OverBoard = true;
+            Slid = 0f;
             gameObject.SetActive(true);
             Body.isKinematic = false;
+            Body.constraints = Flat;
             Body.linearVelocity = Vector3.zero;
             Body.angularVelocity = Vector3.zero;
             transform.SetPositionAndRotation(world, rotation);
-            Visual.localScale = visualRestScale;
-            Visual.localPosition = Vector3.zero;
+            Body.position = world;
+            Body.rotation = rotation;
+            charge01 = 0f;
+            squash = launch = hop = default;
+            PoseVisual();
             Trail.Clear();
             Trail.emitting = false;
-            ApplySurface();
+            SetOnIce(false);
         }
 
-        public void ApplyShot(ShotCommand command, BoardFrame board, float strength)
+        public void Launch(ShotCommand command, BoardFrame board)
         {
-            var direction = board.DirectionToWorld(command.LocalDirection);
-            direction.y = 0f;
-            if (direction.sqrMagnitude < 0.0001f)
+            var direction = new Vector2(command.LocalDirection.x, command.LocalDirection.z).normalized;
+            var speed = ShotPhysics.SpeedFor(ShotPhysics.DistanceForPower(command.Power01));
+            Slid = 0f;
+            SetMotion(new PlanarMotion { Velocity = direction * speed, Spin = ShotPhysics.LaunchSpin(FootprintOn(board), direction) * speed }, board);
+            Trail.Clear();
+        }
+
+        public Footprint FootprintOn(BoardFrame board)
+        {
+            var local = board.ToLocal(Body.position);
+            var axis = board.DirectionToLocal(Body.rotation * Vector3.right);
+            return new Footprint { Centre = new Vector2(local.x, local.z), Yaw = Mathf.Atan2(-axis.z, axis.x) };
+        }
+
+        public PlanarMotion MotionOn(BoardFrame board)
+        {
+            var velocity = board.DirectionToLocal(Body.linearVelocity);
+            return new PlanarMotion { Velocity = new Vector2(velocity.x, velocity.z), Spin = Vector3.Dot(Body.angularVelocity, board.Up) };
+        }
+
+        public void SetMotion(PlanarMotion motion, BoardFrame board)
+        {
+            var lift = board.DirectionToLocal(Body.linearVelocity).y;
+            Body.linearVelocity = board.DirectionToWorld(new Vector3(motion.Velocity.x, lift, motion.Velocity.y));
+            Body.angularVelocity = board.Up * motion.Spin;
+        }
+
+        public void MoveTo(Vector2 centre, BoardFrame board)
+        {
+            Body.position = board.ToWorld(new Vector3(centre.x, board.ToLocal(Body.position).y, centre.y));
+        }
+
+        /// <summary>Keeps the eraser flat while its centre is over the board, then lets it tip and tumble off the edge.</summary>
+        public bool TickSupport(BoardFrame board, float tumblePerMetre)
+        {
+            if (Fallen || !OverBoard || !gameObject.activeSelf)
             {
-                direction = board.Forward;
+                return false;
             }
 
-            direction.Normalize();
-            var impulse = direction * Mathf.Lerp(0.006f, 0.026f, Mathf.Clamp01(command.Power01 * strength));
-            var contact = board.ToWorld(command.LocalContact);
-            Body.AddForceAtPosition(impulse, contact, ForceMode.Impulse);
-            Trail.Clear();
+            OverBoard = board.ContainsLocal(board.ToLocal(Body.position));
+            if (!OverBoard)
+            {
+                Body.constraints = RigidbodyConstraints.None;
+                Body.angularVelocity += Vector3.Cross(board.Up, Body.linearVelocity) * tumblePerMetre;
+            }
+
+            return OverBoard;
+        }
+
+        public bool Resting(BoardFrame board)
+        {
+            var motion = MotionOn(board);
+            return OverBoard && motion.Velocity.sqrMagnitude < 0.0001f && Mathf.Abs(motion.Spin) < 0.05f;
         }
 
         public void MarkFallen()
@@ -122,36 +196,15 @@ namespace KeshipinXr
             Trail.emitting = false;
         }
 
-        public void SetHeldPreview(Vector3 world, float pull01, Vector3 pullDir)
+        /// <summary>Presses the Visual down in place while a shot is being charged. The body never moves.</summary>
+        public void SetCharge(float amount01)
         {
-            Body.isKinematic = true;
-            transform.position = world;
-            var stretch = 1f + pull01 * 0.28f;
-            var squash = 1f / Mathf.Sqrt(stretch);
-            Visual.localScale = new Vector3(visualRestScale.x * squash, visualRestScale.y * squash, visualRestScale.z * stretch);
-            if (pullDir.sqrMagnitude > 0.0001f)
-            {
-                Visual.rotation = Quaternion.LookRotation(pullDir.normalized, Vector3.up);
-            }
-        }
-
-        public void ReleaseHold()
-        {
-            Body.isKinematic = false;
-            Visual.localScale = visualRestScale;
-            Visual.localRotation = Quaternion.identity;
-        }
-
-        public void SetChargePreview(float charge01)
-        {
-            var scale = 1f - charge01 * 0.08f;
-            Visual.localScale = visualRestScale * scale;
+            charge01 = amount01;
         }
 
         public void BeginHitstop(float seconds)
         {
             hitstopUntil = Mathf.Max(hitstopUntil, Time.unscaledTime + Mathf.Min(0.15f, seconds));
-            Trail.emitting = false;
         }
 
         public bool InHitstop => Time.unscaledTime < hitstopUntil;
@@ -171,13 +224,23 @@ namespace KeshipinXr
 
         public void Squash(Vector3 worldNormal, float amount)
         {
-            squashUntil = Time.unscaledTime + 0.12f;
-            squashAxis = transform.InverseTransformDirection(worldNormal).normalized;
+            squash = new Pulse(transform.InverseTransformDirection(worldNormal).normalized, amount, Mathf.Max(Time.unscaledTime, hitstopUntil), 0.12f);
         }
 
-        public void ApplySurface()
+        public void StretchLaunch(float strength01)
         {
-            box.sharedMaterial = OnIce ? iceMaterial : deskMaterial;
+            launch = new Pulse(transform.InverseTransformDirection(Body.linearVelocity).normalized, 0.12f + 0.16f * strength01, Time.unscaledTime, 0.22f);
+        }
+
+        /// <summary>Lifts and rocks the Visual about an axis across the hit, while the body stays on the desk.</summary>
+        public void Hop(Vector3 worldNormal, float strength01)
+        {
+            hop = new Pulse(transform.InverseTransformDirection(Vector3.Cross(Vector3.up, worldNormal)).normalized, strength01, Time.unscaledTime, 0.4f);
+        }
+
+        public void SetOnIce(bool value)
+        {
+            OnIce = value;
             Trail.startColor = OnIce ? new Color(0.7f, 0.9f, 1f, 0.8f) : XrPalette.TrailPink;
             Trail.endColor = new Color(Trail.startColor.r, Trail.startColor.g, Trail.startColor.b, 0f);
         }
@@ -200,53 +263,33 @@ namespace KeshipinXr
                 }
             }
 
-            if (now < hitstopUntil)
+            Trail.emitting = OverBoard && Body.linearVelocity.sqrMagnitude > 0.0064f;
+            if (now >= hitstopUntil)
             {
-                return;
+                PoseVisual();
             }
+        }
 
-            if (now < squashUntil)
-            {
-                var t = 1f - (squashUntil - now) / 0.12f;
-                var amount = Mathf.Sin(t * Mathf.PI) * 0.22f;
-                var axis = squashAxis.sqrMagnitude > 0.01f ? squashAxis : Vector3.forward;
-                var scale = visualRestScale;
-                scale += Vector3.Scale(visualRestScale, axis) * -amount;
-                var ortho = 1f / Mathf.Sqrt(Mathf.Max(0.2f, 1f - amount));
-                if (Mathf.Abs(axis.x) < 0.7f)
-                {
-                    scale.x *= ortho;
-                }
+        void PoseVisual()
+        {
+            var scale = new Vector3(1f + charge01 * 0.03f, 1f - charge01 * 0.12f, 1f + charge01 * 0.03f);
+            scale = Vector3.Scale(scale, Stretch(squash.Axis, -squash.Amount * 4f * squash.Progress * (1f - squash.Progress)));
+            var settle = 1f - launch.Progress;
+            scale = Vector3.Scale(scale, Stretch(launch.Axis, launch.Amount * settle * Mathf.Cos(launch.Progress * Mathf.PI * 2f)));
+            Visual.localScale = Vector3.Scale(visualRestScale, scale);
 
-                if (Mathf.Abs(axis.y) < 0.7f)
-                {
-                    scale.y *= ortho;
-                }
+            var air = Mathf.Clamp01(hop.Progress * 2f);
+            var lift = 0.012f * hop.Amount * 4f * air * (1f - air);
+            var rock = 14f * hop.Amount * (1f - hop.Progress) * Mathf.Sin(hop.Progress * Mathf.PI * 4f);
+            Visual.localRotation = Quaternion.AngleAxis(rock, hop.Axis);
+            Visual.localPosition = Vector3.up * (lift + Mathf.Abs(Mathf.Sin(rock * Mathf.Deg2Rad)) * Length * 0.5f);
+        }
 
-                if (Mathf.Abs(axis.z) < 0.7f)
-                {
-                    scale.z *= ortho;
-                }
-
-                Visual.localScale = scale;
-            }
-            else if (!Body.isKinematic)
-            {
-                Visual.localScale = visualRestScale;
-                Visual.localRotation = Quaternion.identity;
-            }
-
-            var speed = Body.linearVelocity.magnitude;
-            var iceBoost = OnIce ? 1.12f : 1f;
-            Trail.emitting = speed > 0.08f;
-            if (OnIce && speed > 0.05f)
-            {
-                Visual.localPosition = Vector3.Lerp(Visual.localPosition, Body.linearVelocity.normalized * 0.004f * iceBoost, 0.35f);
-            }
-            else
-            {
-                Visual.localPosition = Vector3.Lerp(Visual.localPosition, Vector3.zero, 0.4f);
-            }
+        /// <summary>Scale that lengthens the given axis by amount and thins the others to match.</summary>
+        static Vector3 Stretch(Vector3 axis, float amount)
+        {
+            var along = Vector3.Scale(axis, axis);
+            return Vector3.one + (along - (Vector3.one - along) * 0.5f) * amount;
         }
 
         static Color ReadColor(Renderer renderer)

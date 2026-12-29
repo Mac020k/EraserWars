@@ -117,7 +117,6 @@ namespace KeshipinXr
             {
                 LocalDirection = toPlayer,
                 Power01 = Mathf.Clamp01(power),
-                LocalContact = cpuLocal,
                 Kind = ShotKind.Flick,
                 EraserIndex = cpu.Index
             };

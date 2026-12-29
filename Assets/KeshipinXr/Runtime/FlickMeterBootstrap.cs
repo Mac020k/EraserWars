@@ -17,6 +17,7 @@ namespace KeshipinXr
 
         void Awake()
         {
+            ShotPhysics.Configure();
             var cameraGo = new GameObject("Main Camera");
             cameraGo.tag = "MainCamera";
             viewCamera = cameraGo.AddComponent<Camera>();
@@ -35,11 +36,9 @@ namespace KeshipinXr
             hands.Bind(viewCamera);
             flick = gameObject.AddComponent<FingerFlickController>();
 
-            var desk = boardLock.CreateDeskMaterial();
-            var ice = boardLock.CreateIceMaterial();
             var eraserGo = new GameObject("MeterEraser");
             var eraser = eraserGo.AddComponent<XrEraser>();
-            eraser.Build(0, new Color(0.92f, 0.55f, 0.62f), desk, ice);
+            eraser.Build(0, new Color(0.92f, 0.55f, 0.62f));
             eraser.ResetPose(boardLock.Frame.ToWorld(new Vector3(0f, XrEraser.Height * 0.5f, 0f)), boardLock.Frame.Rotation);
             erasers.Add(eraser);
 
@@ -58,12 +57,17 @@ namespace KeshipinXr
             textGo.GetComponent<RectTransform>().sizeDelta = new Vector2(640f, 200f);
         }
 
+        void FixedUpdate()
+        {
+            ShotPhysics.Step(erasers, boardLock.Frame, Time.fixedDeltaTime, out _);
+        }
+
         void Update()
         {
             hands.Tick(boardLock.Frame, erasers);
-            if (flick.Tick(hands, boardLock.Frame, erasers, 0, audio, out var shot))
+            if (flick.Tick(hands, boardLock.Frame, erasers, 0, audio, 1f, out var shot))
             {
-                erasers[0].ApplyShot(shot, boardLock.Frame, 1f);
+                erasers[0].Launch(shot, boardLock.Frame);
                 stableShots++;
             }
 

@@ -34,8 +34,7 @@ namespace KeshipinXr
             {
                 LocalCenter = new Vector3(localCenter.x, 0.002f, localCenter.z),
                 LocalSize = new Vector2(0.12f, 0.10f),
-                RemainingSeconds = 18f,
-                FrictionScale = 0.15f
+                RemainingSeconds = 18f
             };
             var visual = XrVisuals.Instantiate(XrVisuals.IcePatch, transform);
             if (visual == null)

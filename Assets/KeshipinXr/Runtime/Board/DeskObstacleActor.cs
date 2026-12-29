@@ -4,6 +4,8 @@ namespace KeshipinXr
 {
     public sealed class DeskObstacleActor : MonoBehaviour
     {
+        const float MinWallHeight = 0.02f;
+
         public ObstacleKind Kind { get; private set; }
         public bool Held { get; private set; }
 
@@ -48,7 +50,11 @@ namespace KeshipinXr
                     throw new System.ArgumentOutOfRangeException(nameof(kind), kind, null);
             }
 
-            collider.size = size;
+            var wall = Mathf.Max(size.y, MinWallHeight);
+            collider.size = new Vector3(size.x, wall, size.z);
+            collider.center = new Vector3(0f, (wall - size.y) * 0.5f, 0f);
+            collider.contactOffset = 0.001f;
+            collider.sharedMaterial = ShotPhysics.ObstacleMaterial;
             var model = XrVisuals.Instantiate(modelName, transform);
             if (model != null)
             {

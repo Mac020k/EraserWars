@@ -88,7 +88,6 @@ namespace KeshipinXr
     {
         public Vector3 LocalDirection;
         public float Power01;
-        public Vector3 LocalContact;
         public ShotKind Kind;
         public int EraserIndex;
     }
@@ -105,7 +104,6 @@ namespace KeshipinXr
         public Vector3 LocalCenter;
         public Vector2 LocalSize;
         public float RemainingSeconds;
-        public float FrictionScale;
     }
 
     public struct FeedbackEvent

@@ -11,6 +11,8 @@ namespace KeshipinXr
 {
     public sealed partial class KeshipinXrApp : MonoBehaviour
     {
+        const float HardHitSpeed = 1.5f;
+
         readonly BoardFrame board = new BoardFrame();
         readonly List<XrEraser> erasers = new List<XrEraser>();
         readonly List<DeskObstacleActor> obstacles = new List<DeskObstacleActor>();
@@ -39,8 +41,6 @@ namespace KeshipinXr
         float turnTimer;
         int lastShotIndex;
         bool playerWon;
-        PhysicsMaterial deskMaterial;
-        PhysicsMaterial iceMaterial;
         bool menuPlaced;
         Vector3 menuPlacedFrom;
         float menuScale;
@@ -58,6 +58,7 @@ namespace KeshipinXr
         public void Boot()
         {
             settings = XrSettings.Load();
+            ShotPhysics.Configure();
             XrAndroidPermissions.RequestIfNeeded();
             BuildRig();
             BuildSystems();
@@ -76,6 +77,27 @@ namespace KeshipinXr
             TickScreen();
             TickHud();
             WristWatchController.ProbePress = false;
+        }
+
+        void FixedUpdate()
+        {
+            if (boardLock.Frame.Locked && Physics.simulationMode == SimulationMode.FixedUpdate)
+            {
+                StepErasers(Time.fixedDeltaTime);
+            }
+        }
+
+        void StepErasers(float dt)
+        {
+            for (var i = 0; i < erasers.Count; i++)
+            {
+                TickIce(erasers[i]);
+            }
+
+            if (ShotPhysics.Step(erasers, boardLock.Frame, dt, out var hit))
+            {
+                OnErasersCollided(hit);
+            }
         }
 
         void BuildRig()
@@ -106,8 +128,6 @@ namespace KeshipinXr
             var anchors = originGo.AddComponent<ARAnchorManager>();
             boardLock = originGo.AddComponent<BoardLockController>();
             boardLock.Bind(planeManager, anchors);
-            deskMaterial = boardLock.CreateDeskMaterial();
-            iceMaterial = boardLock.CreateIceMaterial();
 
             viewCamera.transform.position = new Vector3(0f, 1.35f, -0.55f);
             viewCamera.transform.LookAt(new Vector3(0f, 0.75f, 0.1f));
@@ -148,7 +168,7 @@ namespace KeshipinXr
         {
             var go = new GameObject(index == 0 ? "PlayerEraser" : "CpuEraser");
             var eraser = go.AddComponent<XrEraser>();
-            eraser.Build(index, color, deskMaterial, iceMaterial);
+            eraser.Build(index, color);
             go.AddComponent<EraserCollisionRelay>().Bind(this, eraser);
             go.SetActive(false);
             return eraser;
@@ -168,10 +188,7 @@ namespace KeshipinXr
                 menuAppear = 0f;
             }
 
-            if (pinch.Busy)
-            {
-                pinch.Cancel(audio);
-            }
+            CancelAim();
             switch (next)
             {
                 case AppScreen.MainMenu:
@@ -439,7 +456,6 @@ namespace KeshipinXr
                 return;
             }
 
-            UpdateIceFlags();
             CheckFalls();
             TickSlideAudio();
             pinch.TickVisual();
@@ -524,7 +540,7 @@ namespace KeshipinXr
 
         void TickPlayerShot()
         {
-            if (flick.Tick(hands, boardLock.Frame, erasers, 0, audio, out var flickShot))
+            if (flick.Tick(hands, boardLock.Frame, erasers, 0, audio, settings.ShotStrength, out var flickShot))
             {
                 Fire(flickShot);
                 return;
@@ -535,10 +551,20 @@ namespace KeshipinXr
                 return;
             }
 
-            if (pinch.Tick(hands, boardLock.Frame, erasers, 0, audio, feedback, out var pinchShot))
+            if (pinch.Tick(hands, boardLock.Frame, erasers, 0, audio, feedback, settings.ShotStrength, out var pinchShot))
             {
                 Fire(pinchShot);
             }
+        }
+
+        void CancelAim()
+        {
+            if (pinch.Busy)
+            {
+                pinch.Cancel(audio);
+            }
+
+            flick.Cancel(audio);
         }
 
         void Fire(ShotCommand shot)
@@ -549,7 +575,12 @@ namespace KeshipinXr
             }
 
             var eraser = erasers[shot.EraserIndex];
-            eraser.ApplyShot(shot, boardLock.Frame, settings.ShotStrength);
+            eraser.Launch(shot, boardLock.Frame);
+            if (!settings.ReduceEffects)
+            {
+                eraser.StretchLaunch(shot.Power01);
+            }
+
             feedback.Play(new FeedbackEvent
             {
                 Kind = FeedbackKind.Release,
@@ -574,6 +605,7 @@ namespace KeshipinXr
                 return;
             }
 
+            CancelAim();
             phase = MatchPhase.CpuTurn;
             cpu.BeginTurn(erasers[1], erasers[0], boardLock.Frame);
         }
@@ -740,28 +772,28 @@ namespace KeshipinXr
             }
         }
 
-        void UpdateIceFlags()
+        void TickIce(XrEraser eraser)
         {
-            for (var i = 0; i < erasers.Count; i++)
+            var onIce = ice.Contains(eraser.Body.position);
+            if (onIce == eraser.OnIce)
             {
-                var onIce = ice.Contains(erasers[i].transform.position);
-                if (onIce && !erasers[i].OnIce)
-                {
-                    feedback.Play(new FeedbackEvent
-                    {
-                        Kind = FeedbackKind.IceEnter,
-                        Tier = FeedbackTier.Medium,
-                        Strength01 = 0.4f,
-                        WorldPoint = erasers[i].transform.position,
-                        WorldNormal = Vector3.up,
-                        Material = HitMaterial.Ice,
-                        OnIce = true,
-                        Target = erasers[i].transform
-                    });
-                }
+                return;
+            }
 
-                erasers[i].OnIce = onIce;
-                erasers[i].ApplySurface();
+            eraser.SetOnIce(onIce);
+            if (onIce)
+            {
+                feedback.Play(new FeedbackEvent
+                {
+                    Kind = FeedbackKind.IceEnter,
+                    Tier = FeedbackTier.Medium,
+                    Strength01 = 0.4f,
+                    WorldPoint = eraser.transform.position,
+                    WorldNormal = Vector3.up,
+                    Material = HitMaterial.Ice,
+                    OnIce = true,
+                    Target = eraser.transform
+                });
             }
         }
 
@@ -781,7 +813,7 @@ namespace KeshipinXr
 
             if (moving != null && phase == MatchPhase.Simulating)
             {
-                audio.SetSlide(Mathf.Clamp01(fastest / 1.4f), moving.transform.position, moving.OnIce);
+                audio.SetSlide(Mathf.Clamp01(fastest / ShotPhysics.SpeedFor(ShotPhysics.MaxSlide)), moving.transform.position, moving.OnIce);
             }
             else if (!pinch.Busy && flick.State != FlickPoseState.Charging)
             {
@@ -798,7 +830,7 @@ namespace KeshipinXr
                     continue;
                 }
 
-                if (erasers[i].Body.linearVelocity.sqrMagnitude > 0.0025f)
+                if (!erasers[i].Resting(boardLock.Frame))
                 {
                     return false;
                 }
@@ -911,44 +943,37 @@ namespace KeshipinXr
             }
         }
 
-        public void OnEraserHit(XrEraser eraser, Collision collision)
+        void OnErasersCollided(EraserHit hit)
         {
-            if (collision.contactCount <= 0)
-            {
-                return;
-            }
-
-            var contact = collision.GetContact(0);
-            var otherEraser = collision.collider.GetComponent<XrEraser>();
-            var obstacle = collision.collider.GetComponent<DeskObstacleActor>();
-            var material = HitMaterial.Desk;
-            if (otherEraser != null)
-            {
-                material = HitMaterial.Eraser;
 #if UNITY_EDITOR
-                probeTargetHit = contact.point;
+            probeTargetHit = hit.WorldPoint;
 #endif
-            }
-            else if (obstacle != null)
+            hit.Striker.Squash(hit.WorldNormal, 0.22f);
+            if (!settings.ReduceEffects)
             {
-                obstacle.Bounce();
-                material = obstacle.Kind == ObstacleKind.PencilCase ? HitMaterial.PencilCase : HitMaterial.Book;
+                hit.Target.Hop(hit.WorldNormal, Mathf.Clamp01(hit.TargetSpeed / HardHitSpeed));
             }
 
-            else
-            {
-                return;
-            }
+            PlayHit(FeedbackKind.Hit, hit.Target, hit.WorldPoint, hit.WorldNormal, HitMaterial.Eraser, hit.TargetSpeed);
+        }
 
-            var strength = Mathf.Clamp01(collision.relativeVelocity.magnitude / 1.6f);
-            var kind = obstacle != null ? FeedbackKind.Bounce : FeedbackKind.Hit;
+        public void OnObstacleHit(XrEraser eraser, DeskObstacleActor obstacle, Collision collision)
+        {
+            var contact = collision.GetContact(0);
+            obstacle.Bounce();
+            PlayHit(FeedbackKind.Bounce, eraser, contact.point, contact.normal, obstacle.Kind == ObstacleKind.PencilCase ? HitMaterial.PencilCase : HitMaterial.Book, collision.relativeVelocity.magnitude);
+        }
+
+        void PlayHit(FeedbackKind kind, XrEraser eraser, Vector3 point, Vector3 normal, HitMaterial material, float speed)
+        {
+            var strength = Mathf.Clamp01(speed / HardHitSpeed);
             feedback.Play(new FeedbackEvent
             {
                 Kind = kind,
                 Tier = FeedbackDirector.TierFor(kind, strength),
                 Strength01 = strength,
-                WorldPoint = contact.point,
-                WorldNormal = contact.normal,
+                WorldPoint = point,
+                WorldNormal = normal,
                 Material = eraser.OnIce ? HitMaterial.Ice : material,
                 OnIce = eraser.OnIce,
                 Target = eraser.transform
@@ -1270,7 +1295,6 @@ namespace KeshipinXr
             {
                 LocalDirection = Vector3.forward,
                 Power01 = 0.42f,
-                LocalContact = boardLock.Frame.ToLocal(erasers[0].transform.position),
                 Kind = ShotKind.PinchPull,
                 EraserIndex = 0
             });
@@ -1311,7 +1335,6 @@ namespace KeshipinXr
             {
                 LocalDirection = Vector3.forward,
                 Power01 = 1f,
-                LocalContact = boardLock.Frame.ToLocal(erasers[1].transform.position),
                 Kind = ShotKind.Flick,
                 EraserIndex = 1
             });
@@ -1362,7 +1385,11 @@ namespace KeshipinXr
 
         void OnCollisionEnter(Collision collision)
         {
-            app?.OnEraserHit(eraser, collision);
+            var obstacle = collision.collider.GetComponent<DeskObstacleActor>();
+            if (obstacle != null && collision.contactCount > 0)
+            {
+                app.OnObstacleHit(eraser, obstacle, collision);
+            }
         }
     }
 }

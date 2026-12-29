@@ -34,6 +34,11 @@ namespace KeshipinXr.Editor
             StartScene("Assets/KeshipinXr/Scenes/KeshipinXr.unity", "verify");
         }
 
+        public static void RunGameplay()
+        {
+            StartScene("Assets/KeshipinXr/Scenes/KeshipinXr.unity", "gameplay");
+        }
+
         public static void RunMeter()
         {
             StartScene("Assets/KeshipinXr/Scenes/FlickMeter.unity", "meter");
@@ -88,18 +93,26 @@ namespace KeshipinXr.Editor
                 return;
             }
 
-            if (SessionState.GetString(SceneKey, "match") == "verify")
+            var kind = SessionState.GetString(SceneKey, "match");
+            if (kind == "verify" || kind == "gameplay")
             {
                 var elapsed = EditorApplication.timeSinceStartup - startedAt;
                 var app = Object.FindAnyObjectByType<KeshipinXrApp>();
-                if (elapsed > 90.0)
+                if (elapsed > 180.0)
                 {
                     Finish(false, "verification timed out");
                 }
                 else if (app != null && elapsed > 1.0 && SessionState.GetInt(StageKey, 0) == 0)
                 {
                     SessionState.SetInt(StageKey, 1);
-                    app.EditorRunVerification(ok => Finish(ok, "verification"));
+                    if (kind == "gameplay")
+                    {
+                        app.EditorRunGameplay(ok => Finish(ok, kind));
+                    }
+                    else
+                    {
+                        app.EditorRunVerification(ok => Finish(ok, "verification"));
+                    }
                 }
 
                 return;

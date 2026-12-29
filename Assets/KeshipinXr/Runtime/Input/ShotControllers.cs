@@ -6,12 +6,16 @@ namespace KeshipinXr
 {
     public sealed class PinchPullController : MonoBehaviour
     {
+        const float MinPull = 0.08f;
+
         public bool Busy { get; private set; }
+        public Vector3 LocalAim { get; private set; } = Vector3.forward;
+        public float Power01 { get; private set; }
 
         XrEraser held;
         Vector3 grabPoint;
-        Vector3 restPoint;
         float pull01;
+        bool openedSinceLast;
         LineRenderer band;
         float bandHideAt;
 
@@ -41,6 +45,7 @@ namespace KeshipinXr
             int playerIndex,
             XrAudio audio,
             FeedbackDirector feedback,
+            float strength,
             out ShotCommand shot)
         {
             shot = default;
@@ -62,22 +67,27 @@ namespace KeshipinXr
                 return false;
             }
 
-            if (!Busy && pinching)
+            if (!pinching)
+            {
+                openedSinceLast = true;
+            }
+
+            if (!Busy && pinching && openedSinceLast)
             {
                 held = FindNear(erasers, playerIndex, pinchPoint);
                 if (held != null)
                 {
                     Busy = true;
-                    restPoint = held.transform.position;
+                    openedSinceLast = false;
                     grabPoint = pinchPoint;
                     pull01 = 0f;
-                    held.SetHeldPreview(restPoint, 0f, Vector3.forward);
+                    Power01 = 0f;
                     feedback.Play(new FeedbackEvent
                     {
                         Kind = FeedbackKind.Grab,
                         Tier = FeedbackTier.Small,
                         Strength01 = 0.2f,
-                        WorldPoint = restPoint,
+                        WorldPoint = held.transform.position,
                         WorldNormal = Vector3.up,
                         Material = HitMaterial.Eraser,
                         Target = held.transform
@@ -92,37 +102,33 @@ namespace KeshipinXr
 
             if (!pinching)
             {
-                var direction = restPoint - pinchPoint;
-                direction.y = 0f;
-                if (direction.sqrMagnitude < 0.0001f)
-                {
-                    direction = board.Forward;
-                }
-
                 shot = new ShotCommand
                 {
-                    LocalDirection = board.DirectionToLocal(direction.normalized),
-                    Power01 = Mathf.Clamp01(pull01),
-                    LocalContact = board.ToLocal(held.transform.position),
+                    LocalDirection = LocalAim,
+                    Power01 = Power01,
                     Kind = ShotKind.PinchPull,
                     EraserIndex = held.Index
                 };
-                held.ReleaseHold();
+                held.SetCharge(0f);
                 bandHideAt = Time.unscaledTime + 0.12f;
                 Busy = false;
                 held = null;
                 audio.StopLoop();
-                return shot.Power01 > 0.08f;
+                return pull01 > MinPull;
             }
 
-            var pull = pinchPoint - grabPoint;
+            var pull = board.DirectionToLocal(pinchPoint - grabPoint);
             pull.y = 0f;
             pull01 = Mathf.Clamp01(pull.magnitude / 0.12f);
-            var follow = Vector3.Lerp(restPoint, restPoint - pull * 0.82f, 1f);
-            follow.y = restPoint.y;
-            held.SetHeldPreview(follow, pull01, -pull);
-            DrawBand(pinchPoint, follow, pull01);
-            audio.SetPull(pull01, follow, false);
+            Power01 = pull01 > MinPull ? pull01 * strength : 0f;
+            if (pull01 > MinPull)
+            {
+                LocalAim = -pull.normalized;
+            }
+
+            held.SetCharge(pull01);
+            DrawBand(pinchPoint, held.transform.position, pull01);
+            audio.SetPull(pull01, held.transform.position, false);
             return false;
         }
 
@@ -130,11 +136,12 @@ namespace KeshipinXr
         {
             if (held != null)
             {
-                held.ReleaseHold();
+                held.SetCharge(0f);
             }
 
             held = null;
             Busy = false;
+            openedSinceLast = false;
             ClearBand();
             audio?.StopLoop();
         }
@@ -224,6 +231,7 @@ namespace KeshipinXr
             IReadOnlyList<XrEraser> erasers,
             int playerIndex,
             XrAudio audio,
+            float strength,
             out ShotCommand shot)
         {
             shot = default;
@@ -258,6 +266,7 @@ namespace KeshipinXr
                 case FlickPoseState.Idle:
                 case FlickPoseState.TrackingLost:
                 case FlickPoseState.Released:
+                case FlickPoseState.Cooldown:
                     if (armed)
                     {
                         target = FindNear(erasers, playerIndex, indexPoint);
@@ -277,16 +286,14 @@ namespace KeshipinXr
                     {
                         if (target != null && Charge01 > 0.12f)
                         {
-                            LastDirection = ResolveDirection(hands, sample, board);
                             shot = new ShotCommand
                             {
                                 LocalDirection = board.DirectionToLocal(LastDirection),
-                                Power01 = Charge01,
-                                LocalContact = board.ToLocal(target.transform.position),
+                                Power01 = Charge01 * strength,
                                 Kind = ShotKind.Flick,
                                 EraserIndex = target.Index
                             };
-                            target.ReleaseHold();
+                            target.SetCharge(0f);
                             ShotCount++;
                             State = FlickPoseState.Released;
                             cooldownUntil = Time.unscaledTime + 0.35f;
@@ -303,10 +310,8 @@ namespace KeshipinXr
                     State = FlickPoseState.Charging;
                     Charge01 = Mathf.Clamp01((Time.unscaledTime - chargeStarted) / 1.1f);
                     LastDirection = ResolveDirection(hands, sample, board);
-                    target?.SetChargePreview(Charge01);
+                    target?.SetCharge(Charge01);
                     audio.SetPull(Charge01, target != null ? target.transform.position : indexPoint, true);
-                    break;
-                case FlickPoseState.Cooldown:
                     break;
                 default:
                     throw new System.ArgumentOutOfRangeException(nameof(State), State, null);
@@ -382,13 +387,22 @@ namespace KeshipinXr
             return best;
         }
 
+        public void Cancel(XrAudio audio)
+        {
+            ResetState(FlickPoseState.Idle, audio);
+        }
+
         void ResetState(FlickPoseState state, XrAudio audio)
         {
-            target?.ReleaseHold();
+            if (target != null)
+            {
+                target.SetCharge(0f);
+                audio.StopLoop();
+            }
+
             target = null;
             Charge01 = 0f;
             State = state;
-            audio?.StopLoop();
         }
     }
 }

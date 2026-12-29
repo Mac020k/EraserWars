@@ -185,31 +185,8 @@ namespace KeshipinXr
             hit.transform.localPosition = new Vector3(0f, -0.02f, 0f);
             var collider = hit.AddComponent<BoxCollider>();
             collider.size = new Vector3(BoardFrame.WidthMeters, 0.04f, BoardFrame.DepthMeters);
-            collider.sharedMaterial = CreateDeskMaterial();
-        }
-
-        public PhysicsMaterial CreateDeskMaterial()
-        {
-            return new PhysicsMaterial("KeshipinDesk")
-            {
-                dynamicFriction = 0.42f,
-                staticFriction = 0.48f,
-                bounciness = 0.08f,
-                frictionCombine = PhysicsMaterialCombine.Average,
-                bounceCombine = PhysicsMaterialCombine.Average
-            };
-        }
-
-        public PhysicsMaterial CreateIceMaterial()
-        {
-            return new PhysicsMaterial("KeshipinIce")
-            {
-                dynamicFriction = 0.04f,
-                staticFriction = 0.04f,
-                bounciness = 0.02f,
-                frictionCombine = PhysicsMaterialCombine.Minimum,
-                bounceCombine = PhysicsMaterialCombine.Average
-            };
+            collider.contactOffset = 0.001f;
+            collider.sharedMaterial = ShotPhysics.SlideMaterial;
         }
     }
 }
