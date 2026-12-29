@@ -40,26 +40,9 @@ namespace KeshipinXr
             EditorBeginMatch();
             yield return Settle();
 
-            var frame = boardLock.Frame;
-            var rest = frame.ToLocal(erasers[0].transform.position);
-            var drift = 0f;
-            hands.Probe.Point = erasers[0].transform.position;
-            hands.Probe.Held = true;
-            yield return null;
-            yield return null;
-            var grabbed = pinch.Busy;
-            for (var i = 1; i <= 20; i++)
-            {
-                hands.Probe.Point = frame.ToWorld(rest + new Vector3(0f, 0f, -0.01f * i));
-                yield return new WaitForFixedUpdate();
-                yield return null;
-                drift = Mathf.Max(drift, Vector3.Distance(rest, frame.ToLocal(erasers[0].transform.position)));
-            }
-
-            Check("eraser stays put while pulled (drift " + (drift * 1000f).ToString("F1") + " mm)", grabbed && drift < 0.001f && !erasers[0].Fallen);
-            pinch.Cancel(audio);
-            hands.Probe.Held = false;
-            yield return null;
+            yield return VerifyPull();
+            yield return VerifyLiveHit();
+            Capture("24-cpu-turn");
 
             BeginManualPhysics();
             VerifySlides();
@@ -68,6 +51,97 @@ namespace KeshipinXr
 
             File.AppendAllText(ProbeFolder + "/report.txt", "failures=" + probeFailures + "\n");
             done(probeFailures == 0);
+        }
+
+        IEnumerator VerifyPull()
+        {
+            var frame = boardLock.Frame;
+            Capture("20-player-turn");
+            settings.ShotStrength = 0.8f;
+            var rest = frame.ToLocal(erasers[0].transform.position);
+            var drift = 0f;
+            hands.Probe.Point = erasers[0].transform.position;
+            hands.Probe.Held = true;
+            yield return null;
+            yield return null;
+            var grabbed = pinch.Busy;
+            for (var i = 1; i <= 12; i++)
+            {
+                hands.Probe.Point = frame.ToWorld(rest + new Vector3(-0.005f, 0f, -0.002f) * i);
+                yield return new WaitForFixedUpdate();
+                yield return null;
+                drift = Mathf.Max(drift, Vector3.Distance(rest, frame.ToLocal(erasers[0].transform.position)));
+            }
+
+            Check("eraser stays put while pulled (drift " + (drift * 1000f).ToString("F1") + " mm)", grabbed && drift < 0.001f && !erasers[0].Fallen);
+            Capture("21-pull-preview");
+            var predicted = aimArrow.Travel;
+            hands.Probe.Point = frame.ToWorld(rest + new Vector3(0.05f, 0f, -0.05f));
+            hands.Probe.Held = false;
+            yield return null;
+            yield return null;
+            Check("releasing the pull fires", phase == MatchPhase.Simulating && !AllSettled() && !aimArrow.Visible);
+            yield return new WaitForSeconds(0.1f);
+            Capture("22-flight");
+            var settledEarly = false;
+            var limit = Time.time + 5f;
+            while (phase == MatchPhase.Simulating && Time.time < limit)
+            {
+                settledEarly = !erasers[0].Resting(frame) || !erasers[1].Resting(frame);
+                yield return null;
+            }
+
+            var moved = frame.ToLocal(erasers[0].transform.position) - rest;
+            moved.y = 0f;
+            var angle = Vector3.Angle(moved, new Vector3(0.005f, 0f, 0.002f));
+            Check("released eraser goes " + Cm(moved.magnitude) + " opposite the pull (" + angle.ToString("F1") + " deg off), preview said " + Cm(predicted), angle < 1f && Mathf.Abs(moved.magnitude / predicted - 1f) < 0.05f);
+            Check("the turn waits until slide and spin end", !settledEarly && phase == MatchPhase.CpuTurn);
+            settings.ShotStrength = 1f;
+
+            cpu.Cancel();
+            PlaceErasers();
+            BeginPlayer();
+            hands.Probe.Point = erasers[0].transform.position;
+            yield return null;
+            hands.Probe.Held = true;
+            yield return null;
+            hands.Probe.Point -= frame.Forward * 0.08f;
+            yield return null;
+            var pulling = pinch.Busy && aimArrow.Visible;
+            turnTimer = 0f;
+            yield return null;
+            Check("a timeout cancels the pull", pulling && phase == MatchPhase.CpuTurn && !pinch.Busy);
+            cpu.Cancel();
+            BeginPlayer();
+            hands.Probe.Point = erasers[0].transform.position;
+            yield return null;
+            yield return null;
+            Check("a hand still closed from last turn does not grab", !pinch.Busy && !aimArrow.Visible);
+            hands.Probe.Held = false;
+            yield return null;
+        }
+
+        IEnumerator VerifyLiveHit()
+        {
+            PoseEraser(0, new Vector3(-0.08f, 0f, -0.05f));
+            PoseEraser(1, new Vector3(-0.06f, 0f, 0.03f), 25f);
+            probeTargetHit = null;
+            Fire(new ShotCommand { LocalDirection = Vector3.forward, Power01 = 0.7f, EraserIndex = 0 });
+            var limit = Time.time + 5f;
+            while (!probeTargetHit.HasValue && Time.time < limit)
+            {
+                yield return null;
+            }
+
+            yield return new WaitForSeconds(0.08f);
+            Capture("23-after-hit");
+            while (phase == MatchPhase.Simulating && Time.time < limit)
+            {
+                yield return null;
+            }
+
+            Check("the CPU turn follows the hit", phase == MatchPhase.CpuTurn);
+            yield return null;
         }
 
         void VerifySlides()

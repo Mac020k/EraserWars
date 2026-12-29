@@ -307,7 +307,6 @@ namespace KeshipinXr
         public static readonly Color WireCyan = new Color(0.25f, 0.86f, 1f, 1f);
         public static readonly Color Ice = new Color(0.45f, 0.85f, 1f, 0.7f);
         public static readonly Color TrailPink = new Color(1f, 0.42f, 0.72f, 0.9f);
-        public static readonly Color ArrowPink = new Color(1f, 0.38f, 0.68f, 1f);
         public static readonly Color SparkWhite = new Color(1f, 1f, 1f, 1f);
         public static readonly Color BandYellow = new Color(0.98f, 0.82f, 0.22f, 1f);
         public static readonly Color BandStripe = new Color(0.18f, 0.12f, 0.04f, 1f);

@@ -5,90 +5,32 @@ namespace KeshipinXr
     public sealed class CpuOpponent : MonoBehaviour
     {
         public bool Telegraphing { get; private set; }
-        public Vector3 AimDirection { get; private set; } = Vector3.forward;
+        public ShotCommand Shot { get; private set; }
 
-        Transform arrow;
         float fireAt;
-        ShotCommand pending;
-
-        public void Build()
-        {
-            var model = XrVisuals.Instantiate(XrVisuals.CpuArrow, transform);
-            if (model != null)
-            {
-                XrMaterials.PaintAll(model, XrMaterials.CreateUnlit(XrPalette.ArrowPink));
-                arrow = model.transform;
-            }
-            else
-            {
-                var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                go.name = "CpuArrow";
-                go.transform.SetParent(transform, false);
-                go.transform.localScale = new Vector3(0.012f, 0.004f, 0.08f);
-                Destroy(go.GetComponent<Collider>());
-                go.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateUnlit(XrPalette.ArrowPink);
-                arrow = go.transform;
-            }
-
-            arrow.gameObject.SetActive(false);
-        }
 
         public void BeginTurn(XrEraser cpu, XrEraser player, BoardFrame board)
         {
-            pending = Plan(cpu, player, board);
-            AimDirection = board.DirectionToWorld(pending.LocalDirection);
+            Shot = Plan(cpu, player, board);
             Telegraphing = true;
             fireAt = Time.unscaledTime + 0.85f;
-            if (arrow != null)
-            {
-                arrow.gameObject.SetActive(true);
-            }
-
-            PlaceArrow(cpu, board);
-        }
-
-        public void Follow(XrEraser cpu, BoardFrame board)
-        {
-            if (!Telegraphing || cpu == null)
-            {
-                return;
-            }
-
-            PlaceArrow(cpu, board);
         }
 
         public bool TryFire(out ShotCommand shot)
         {
-            shot = pending;
+            shot = Shot;
             if (!Telegraphing || Time.unscaledTime < fireAt)
             {
                 return false;
             }
 
             Telegraphing = false;
-            arrow.gameObject.SetActive(false);
             return true;
         }
 
         public void Cancel()
         {
             Telegraphing = false;
-            if (arrow != null)
-            {
-                arrow.gameObject.SetActive(false);
-            }
-        }
-
-        void PlaceArrow(XrEraser cpu, BoardFrame board)
-        {
-            if (arrow == null)
-            {
-                return;
-            }
-
-            var aim = AimDirection.sqrMagnitude > 0.0001f ? AimDirection : board.Forward;
-            arrow.position = cpu.transform.position + board.Up * 0.01f + aim.normalized * 0.055f;
-            arrow.rotation = Quaternion.LookRotation(aim, board.Up);
         }
 
         static ShotCommand Plan(XrEraser cpu, XrEraser player, BoardFrame board)

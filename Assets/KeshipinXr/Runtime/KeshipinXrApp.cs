@@ -24,6 +24,7 @@ namespace KeshipinXr
         PinchPullController pinch;
         FingerFlickController flick;
         CpuOpponent cpu;
+        AimArrow aimArrow;
         IceFieldController ice;
         FeedbackDirector feedback;
         XrAudio audio;
@@ -75,6 +76,7 @@ namespace KeshipinXr
             pinchHeld = held;
             TickWatch();
             TickScreen();
+            TickAim();
             TickHud();
             WristWatchController.ProbePress = false;
         }
@@ -143,7 +145,8 @@ namespace KeshipinXr
             pinch.BuildBand();
             flick = gameObject.AddComponent<FingerFlickController>();
             cpu = gameObject.AddComponent<CpuOpponent>();
-            cpu.Build();
+            aimArrow = new GameObject("AimArrow").AddComponent<AimArrow>();
+            aimArrow.Build();
             ice = gameObject.AddComponent<IceFieldController>();
             ice.Bind(boardLock.Frame);
             audio = gameObject.AddComponent<XrAudio>();
@@ -522,7 +525,6 @@ namespace KeshipinXr
 
                     break;
                 case MatchPhase.CpuTurn:
-                    cpu.Follow(erasers[1], boardLock.Frame);
                     if (cpu.TryFire(out var shot) && !erasers[1].Fallen)
                     {
                         Fire(shot);
@@ -555,6 +557,45 @@ namespace KeshipinXr
             {
                 Fire(pinchShot);
             }
+        }
+
+        void TickAim()
+        {
+            if (screen == AppScreen.Play && phase == MatchPhase.PlayerTurn && pinch.Busy)
+            {
+                ShowAim(0, pinch.LocalAim, pinch.Power01);
+            }
+            else if (screen == AppScreen.Play && phase == MatchPhase.PlayerTurn && flick.State == FlickPoseState.Charging)
+            {
+                ShowAim(0, boardLock.Frame.DirectionToLocal(flick.LastDirection), flick.Power01);
+            }
+            else if (screen == AppScreen.Play && phase == MatchPhase.CpuTurn && cpu.Telegraphing)
+            {
+                ShowAim(1, cpu.Shot.LocalDirection, cpu.Shot.Power01);
+            }
+            else
+            {
+                aimArrow.Hide();
+            }
+        }
+
+        void ShowAim(int side, Vector3 localDirection, float power01)
+        {
+            if (power01 <= 0f)
+            {
+                aimArrow.Hide();
+                return;
+            }
+
+            var frame = boardLock.Frame;
+            var shooter = erasers[side].FootprintOn(frame);
+            var direction = new Vector2(localDirection.x, localDirection.z).normalized;
+            var front = shooter.Centre + direction * shooter.Reach(direction);
+            aimArrow.Show(
+                frame.ToWorld(new Vector3(front.x, 0f, front.y)),
+                Quaternion.LookRotation(frame.DirectionToWorld(new Vector3(direction.x, 0f, direction.y)), frame.Up),
+                ice.TravelFor(ShotPhysics.DistanceForPower(power01), shooter.Centre, direction),
+                TurnStyle.Accent(side));
         }
 
         void CancelAim()

@@ -157,14 +157,13 @@ namespace KeshipinXr
             }
 
             var ray = viewCamera.ScreenPointToRay(mouse.position.ReadValue());
-            if (Physics.Raycast(ray, out var hit, 8f))
+            if (!board.Locked && Physics.Raycast(ray, out var hit, 8f))
             {
                 desktopPoint = hit.point;
             }
             else
             {
-                var planeY = board.Locked ? board.Origin.y : 0.75f;
-                var plane = new Plane(Vector3.up, new Vector3(0f, planeY, 0f));
+                var plane = board.Locked ? new Plane(board.Up, board.Origin) : new Plane(Vector3.up, new Vector3(0f, 0.75f, 0f));
                 if (plane.Raycast(ray, out var enter))
                 {
                     desktopPoint = ray.GetPoint(enter);

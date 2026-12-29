@@ -57,11 +57,31 @@ namespace KeshipinXr
             }
 
             var local = board.ToLocal(world);
+            return ContainsLocal(new Vector2(local.x, local.z));
+        }
+
+        /// <summary>How far a shot worth this much desk slide really travels, ice included.</summary>
+        public float TravelFor(float deskSlide, Vector2 from, Vector2 direction)
+        {
+            const float step = 0.005f;
+            var travel = 0f;
+            while (deskSlide > 0f && travel < BoardFrame.WidthMeters)
+            {
+                var cost = ContainsLocal(from + direction * travel) ? step * ShotPhysics.IceDeceleration / ShotPhysics.DeskDeceleration : step;
+                travel += step * Mathf.Min(1f, deskSlide / cost);
+                deskSlide -= cost;
+            }
+
+            return travel;
+        }
+
+        bool ContainsLocal(Vector2 local)
+        {
             for (var i = 0; i < patches.Count; i++)
             {
                 var data = patches[i].Data;
                 if (Mathf.Abs(local.x - data.LocalCenter.x) <= data.LocalSize.x * 0.5f
-                    && Mathf.Abs(local.z - data.LocalCenter.z) <= data.LocalSize.y * 0.5f)
+                    && Mathf.Abs(local.y - data.LocalCenter.z) <= data.LocalSize.y * 0.5f)
                 {
                     return true;
                 }

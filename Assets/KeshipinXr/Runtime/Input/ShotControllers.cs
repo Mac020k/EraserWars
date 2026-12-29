@@ -217,6 +217,7 @@ namespace KeshipinXr
     {
         public FlickPoseState State { get; private set; } = FlickPoseState.Idle;
         public float Charge01 { get; private set; }
+        public float Power01 { get; private set; }
         public Vector3 LastDirection { get; private set; } = Vector3.forward;
         public int ShotCount { get; private set; }
 
@@ -289,7 +290,7 @@ namespace KeshipinXr
                             shot = new ShotCommand
                             {
                                 LocalDirection = board.DirectionToLocal(LastDirection),
-                                Power01 = Charge01 * strength,
+                                Power01 = Power01,
                                 Kind = ShotKind.Flick,
                                 EraserIndex = target.Index
                             };
@@ -309,6 +310,7 @@ namespace KeshipinXr
 
                     State = FlickPoseState.Charging;
                     Charge01 = Mathf.Clamp01((Time.unscaledTime - chargeStarted) / 1.1f);
+                    Power01 = Charge01 * strength;
                     LastDirection = ResolveDirection(hands, sample, board);
                     target?.SetCharge(Charge01);
                     audio.SetPull(Charge01, target != null ? target.transform.position : indexPoint, true);
@@ -343,11 +345,7 @@ namespace KeshipinXr
                 if (mouse != null)
                 {
                     var delta = mouse.delta.ReadValue();
-                    direction = (board.Right * delta.x + board.Forward * delta.y);
-                    if (direction.sqrMagnitude < 0.0001f)
-                    {
-                        direction = LastDirection.sqrMagnitude > 0.0001f ? LastDirection : board.Forward;
-                    }
+                    direction = LastDirection * 40f + board.Right * delta.x + board.Forward * delta.y;
                 }
             }
             else
