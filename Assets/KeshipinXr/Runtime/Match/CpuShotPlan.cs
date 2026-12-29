@@ -11,12 +11,14 @@ namespace KeshipinXr
         const float SafetyMargin = 0.01f;
         const float SafetyShare = 0.1f;
         const float EasyChance = 0.8f;
-        const float HardChance = 0.24f;
-        const float SofterPush = 0.7f;
+        const float HardChance = 0.5f;
+        const float SofterPush = 0.9f;
+        const float AimErrorDegrees = 2f;
         const float EdgeKeepOut = 0.03f;
         const float SweepLimit = 0.75f;
+        const int CentredAim = 12;
         const int WidestAim = 88;
-        const int AimStep = 2;
+        const int AimStep = 4;
 
         /// <summary>Slide spent before touching the opponent.</summary>
         public float Gap;
@@ -56,8 +58,20 @@ namespace KeshipinXr
             return plan;
         }
 
+        /// <summary>Picks one shot from the plan. Both inputs are 0 to 1: where it falls in the power range, and in the aim error.</summary>
+        public ShotCommand Draw(float power, float aim)
+        {
+            var direction = Turn(Direction, Mathf.Lerp(-AimErrorDegrees, AimErrorDegrees, aim) * Mathf.Deg2Rad);
+            return new ShotCommand
+            {
+                LocalDirection = new Vector3(direction.x, 0f, direction.y),
+                Power01 = ShotPhysics.PowerForDistance(Mathf.Lerp(MinDistance, MaxDistance, power)),
+                Kind = ShotKind.Flick
+            };
+        }
+
         /// <summary>
-        /// Takes the easiest knock-off within reach. Otherwise pushes the opponent as squarely as obstacles allow, or moves closer.
+        /// Takes the easiest knock-off near the opponent's centre, or pushes it. Aims wider only when obstacles hide the opponent, and moves closer when nothing hits.
         /// </summary>
         public static CpuShotPlan Choose(Footprint cpu, Footprint player, IReadOnlyList<Footprint> obstacles, IceFieldController ice)
         {
@@ -69,6 +83,11 @@ namespace KeshipinXr
             for (var i = 0; i <= WidestAim / AimStep * 2; i++)
             {
                 var turn = (i + 1) / 2 * AimStep * (i % 2 == 0 ? 1 : -1);
+                if (push.HasValue && Mathf.Abs(turn) > CentredAim)
+                {
+                    break;
+                }
+
                 var direction = Turn(straight, turn * Mathf.Deg2Rad);
                 var clear = ClearTravel(cpu, obstacles, direction);
                 if (ShotPhysics.TryForecast(cpu, player, direction, Mathf.Min(clear, SweepLimit), out var hit))
@@ -116,7 +135,7 @@ namespace KeshipinXr
             var edgeRoom = ice.SlideFor(BoardFrame.RoomAlong(hit.Target.Centre, push), hit.Target.Centre, push);
             var reboundRoom = Mathf.Max(0f, BoardFrame.RoomAlong(hit.StrikerCentre, rebound) - EdgeKeepOut);
             var safe = gap + ice.SlideFor(reboundRoom, hit.StrikerCentre, rebound) / Mathf.Max(0.0001f, hit.StrikerVelocity.sqrMagnitude);
-            var plan = For(gap, edgeRoom, hit.Transfer(gap), safe);
+            var plan = For(gap, edgeRoom, hit.Transfer, safe);
             plan.Direction = direction;
             return plan;
         }

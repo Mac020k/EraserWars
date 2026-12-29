@@ -42,7 +42,7 @@ namespace KeshipinXr
         public float Depth;
     }
 
-    /// <summary>What a straight shot does to its target, per unit of striker speed at contact and before the punch fades.</summary>
+    /// <summary>What a straight shot does to its target, per unit of striker speed at contact.</summary>
     public struct HitForecast
     {
         public float Travel;
@@ -51,12 +51,8 @@ namespace KeshipinXr
         public Vector2 StrikerVelocity;
         public Vector2 StrikerCentre;
 
-        /// <summary>Share of the striker's remaining slide that the target receives after the striker has used up the given slide.</summary>
-        public float Transfer(float slid)
-        {
-            var punch = ShotPhysics.Punch(slid);
-            return TargetVelocity.sqrMagnitude * punch * punch;
-        }
+        /// <summary>Share of the striker's remaining slide that the target receives.</summary>
+        public float Transfer => TargetVelocity.sqrMagnitude;
     }
 
     public struct EraserHit
@@ -73,16 +69,15 @@ namespace KeshipinXr
     /// </summary>
     public static class ShotPhysics
     {
-        public const float MaxSlide = 0.47f;
+        public const float MaxSlide = 0.50f;
         public const float DeskDeceleration = 4f;
         public const float IceDeceleration = 0.6f;
         public const float FixedStep = 0.005f;
 
-        const float Restitution = 0.9f;
+        const float Restitution = 0.85f;
         const float FaceGrip = 0.35f;
         const float RoundedEdges = 0.35f;
         const float ImpactGyration = 0.02f;
-        const float PunchFade = 0.30f;
         const float SpinRadius = 0.013f;
         const float LaunchSpinPerMetre = 2f;
         const float EdgeTumble = 5f;
@@ -133,8 +128,20 @@ namespace KeshipinXr
         {
             const float coarse = 0.004f;
             const float fine = 0.0005f;
+            var offset = other.Centre - shooter.Centre;
+            var ahead = Vector2.Dot(offset, direction);
+            var reach = shooter.HalfSize.magnitude + other.HalfSize.magnitude;
+            var chord = reach * reach - (offset.sqrMagnitude - ahead * ahead);
+            if (chord <= 0f)
+            {
+                return float.PositiveInfinity;
+            }
+
+            // Bounding circles only overlap on this stretch, so the sweep skips the rest.
+            var half = Mathf.Sqrt(chord);
+            var end = Mathf.Min(limit, ahead + half);
             var perMetre = new PlanarMotion { Velocity = direction, Spin = LaunchSpin(shooter, direction) };
-            for (var travel = 0f; travel <= limit; travel += coarse)
+            for (var travel = Mathf.Max(0f, ahead - half); travel <= end; travel += coarse)
             {
                 if (!TryContact(shooter.After(perMetre, travel), other, out _))
                 {
@@ -163,7 +170,7 @@ namespace KeshipinXr
             var striking = new PlanarMotion { Velocity = direction, Spin = LaunchSpin(shooter, direction) };
             var struck = new PlanarMotion();
             var striker = shooter.After(striking, forecast.Travel);
-            if (!TryContact(striker, target, out var contact) || Resolve(contact, striker, target, ref striking, ref struck, 0f) <= 0f)
+            if (!TryContact(striker, target, out var contact) || Resolve(contact, striker, target, ref striking, ref struck) <= 0f)
             {
                 return false;
             }
@@ -205,7 +212,7 @@ namespace KeshipinXr
         }
 
         /// <summary>Resolves one planar impulse from the current motion. Returns the closing speed, or 0 when the pair already separates.</summary>
-        public static float Resolve(FootprintContact contact, Footprint striker, Footprint target, ref PlanarMotion striking, ref PlanarMotion struck, float slid)
+        public static float Resolve(FootprintContact contact, Footprint striker, Footprint target, ref PlanarMotion striking, ref PlanarMotion struck)
         {
             var strikerArm = contact.Point - striker.Centre;
             var targetArm = contact.Point - target.Centre;
@@ -225,7 +232,6 @@ namespace KeshipinXr
             var impulse = (1f + Restitution) * Vector2.Dot(relative, line) / (2f + (strikerLever * strikerLever + targetLever * targetLever) / inertia);
             striking.Velocity -= line * impulse;
             striking.Spin -= strikerLever * impulse / inertia;
-            impulse *= Punch(slid);
             struck.Velocity += line * impulse;
             struck.Spin += targetLever * impulse / inertia;
             return closing;
@@ -261,7 +267,6 @@ namespace KeshipinXr
             var deceleration = eraser.OnIce ? IceDeceleration : DeskDeceleration;
             motion.Velocity = Vector2.MoveTowards(motion.Velocity, Vector2.zero, deceleration * dt);
             motion.Spin = Mathf.MoveTowards(motion.Spin, 0f, deceleration / SpinRadius * slip / total * dt);
-            eraser.Slid += motion.Velocity.magnitude * dt * deceleration / DeskDeceleration;
             eraser.SetMotion(motion, board);
         }
 
@@ -286,10 +291,9 @@ namespace KeshipinXr
                     continue;
                 }
 
-                var closing = Resolve(contact, from, to, ref striking, ref struck, striker.Slid);
+                var closing = Resolve(contact, from, to, ref striking, ref struck);
                 if (closing > 0f)
                 {
-                    target.Slid = 0f;
                     striker.SetMotion(striking, board);
                     target.SetMotion(struck, board);
                 }
@@ -309,12 +313,6 @@ namespace KeshipinXr
             }
 
             return false;
-        }
-
-        /// <summary>A flick loses its snap as it slides, so long shots push instead of launching.</summary>
-        public static float Punch(float slid)
-        {
-            return Mathf.Exp(-slid / PunchFade);
         }
 
         static float Lever(Vector2 arm, Vector2 line)

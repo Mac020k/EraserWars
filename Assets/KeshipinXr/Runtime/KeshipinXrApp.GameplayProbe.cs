@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using UnityEngine;
 
@@ -54,8 +55,10 @@ namespace KeshipinXr
             VerifyHits();
             VerifyPlanInputs();
             VerifyCpuShots();
-            NoteMatches();
+            VerifyMatches();
             VerifyBlockedCpu();
+            VerifyPlanCost();
+            VerifyArrowClip();
             Physics.simulationMode = SimulationMode.FixedUpdate;
 
             File.AppendAllText(ProbeFolder + "/report.txt", "failures=" + probeFailures + "\n");
@@ -81,7 +84,7 @@ namespace KeshipinXr
             var grabbed = pinch.Busy;
             for (var i = 1; i <= 12; i++)
             {
-                hands.Probe.Point = frame.ToWorld(rest + new Vector3(-0.005f, 0f, -0.002f) * i);
+                hands.Probe.Point = frame.ToWorld(rest + new Vector3(-0.002f, 0f, -0.005f) * i);
                 yield return new WaitForFixedUpdate();
                 yield return null;
                 drift = Mathf.Max(drift, Vector3.Distance(rest, frame.ToLocal(erasers[0].transform.position)));
@@ -94,7 +97,7 @@ namespace KeshipinXr
             hands.Probe.Held = false;
             yield return null;
             yield return null;
-            Check("the launch stretches the visual " + erasers[0].Visual.localScale.ToString("F2"), erasers[0].Visual.localScale.x > 1.05f);
+            Check("the launch stretches the visual " + erasers[0].Visual.localScale.ToString("F2"), Mathf.Max(erasers[0].Visual.localScale.x, erasers[0].Visual.localScale.z) > 1.05f);
             Check("releasing the pull fires", phase == MatchPhase.Simulating && !AllSettled() && !aimArrow.Visible);
             yield return new WaitForSeconds(0.1f);
             Capture("22-flight");
@@ -109,7 +112,7 @@ namespace KeshipinXr
 
             var moved = frame.ToLocal(erasers[0].transform.position) - rest;
             moved.y = 0f;
-            var angle = Vector3.Angle(moved, new Vector3(0.005f, 0f, 0.002f));
+            var angle = Vector3.Angle(moved, new Vector3(0.002f, 0f, 0.005f));
             Check("released eraser goes " + Cm(moved.magnitude) + " opposite the pull (" + angle.ToString("F1") + " deg off), preview said " + Cm(predicted), angle < 1f && Mathf.Abs(moved.magnitude / predicted - 1f) < 0.05f);
             Check("the turn waits until slide and spin end", !settledEarly && phase == MatchPhase.CpuTurn);
             settings.ShotStrength = 1f;
@@ -194,21 +197,21 @@ namespace KeshipinXr
         void VerifyHits()
         {
             var hit = RunTrial(new Vector3(-0.22f, 0f, 0f), new Vector3(-0.12f, 0f, 0f), Vector3.right, 0.8f);
-            Check("80% hit from 10 cm: " + Describe(hit) + ", striker stops " + Cm(hit.Shooter.x + 0.12f + XrEraser.Length) + " after contact", hit.TargetTravel >= 0.18f && !hit.TargetOff);
+            Check("80% hit from 10 cm: " + Describe(hit) + ", striker stops " + Cm(hit.Shooter.x + 0.12f + XrEraser.Length) + " after contact", hit.TargetTravel >= 0.25f && !hit.TargetOff);
             hit = RunTrial(new Vector3(-0.22f, 0f, 0f), new Vector3(-0.12f, 0f, 0.012f), Vector3.right, 0.8f);
             Check("off-centre end hit: " + Describe(hit) + ", striker drifts " + Cm(hit.Shooter.z), hit.TargetTurn >= 60f);
             hit = RunTrial(new Vector3(0f, 0f, -0.05f), new Vector3(0.02f, 0f, 0.03f), Vector3.forward, 0.5f);
             Check("off-centre side hit: " + Describe(hit) + ", striker drifts " + Cm(hit.Shooter.x), hit.TargetTurn >= 60f && hit.Shooter.x < -0.01f);
             hit = RunTrial(new Vector3(0f, 0f, -0.05f), new Vector3(0f, 0f, 0.03f), Vector3.forward, 0.5f, 40f);
             Check("hit on a turned eraser: " + Describe(hit) + ", striker drifts " + Cm(hit.Shooter.x), hit.TargetTurn >= 60f);
-            hit = RunTrial(new Vector3(0f, 0f, -0.12f), new Vector3(0f, 0f, 0.12f), Vector3.forward, 1f);
-            Check("opening full-power hit: " + Describe(hit), !hit.TargetOff && !hit.ShooterOff && hit.TargetTravel >= 0.03f && hit.TargetTravel <= 0.07f);
+            hit = RunTrial(PlayerStart, CpuStart, (CpuStart - PlayerStart).normalized, 1f, StartYaw, 0, StartYaw);
+            Check("opening full-power hit launches the target but leaves it on the board: " + Describe(hit), hit.TargetTravel >= 0.22f && !hit.TargetOff && !hit.ShooterOff);
             hit = RunTrial(new Vector3(0f, 0f, -0.06f), new Vector3(0f, 0f, 0.12f), Vector3.forward, 1f);
             Check("full-power hit from 18 cm with 8 cm behind: " + Describe(hit), hit.TargetOff);
-            for (var gap = 0.24f; gap > 0.16f; gap -= 0.01f)
+            foreach (var distance in new[] { 0.15f, 0.175f, 0.20f })
             {
-                hit = RunTrial(new Vector3(0f, 0f, 0.12f - gap), new Vector3(0f, 0f, 0.12f), Vector3.forward, 1f);
-                Note("centre distance " + Cm(gap) + ": " + Describe(hit));
+                hit = RunTrial(new Vector3(-distance, 0f, 0f), Vector3.zero, Vector3.right, 1f, 90f, 0, 90f);
+                Check("centred full-power hit from " + Cm(distance) + ": " + Describe(hit), hit.TargetTravel >= 0.25f);
             }
 
             hit = RunTrial(new Vector3(0f, 0f, 0.05f), new Vector3(0f, 0f, 0.072f), Vector3.forward, 1f);
@@ -286,8 +289,8 @@ namespace KeshipinXr
                 Physics.SyncTransforms();
                 var plan = PlanCpu();
                 var direction = new Vector3(plan.Direction.x, 0f, plan.Direction.y);
-                var power = Mathf.Lerp(plan.MinDistance, plan.MaxDistance, (float)random.NextDouble());
-                var shot = RunTrial(cpuAt, playerAt, direction, ShotPhysics.PowerForDistance(power), playerYaw, 1, cpuYaw);
+                var draw = plan.Draw((float)random.NextDouble(), (float)random.NextDouble());
+                var shot = RunTrial(cpuAt, playerAt, draw.LocalDirection, draw.Power01, playerYaw, 1, cpuYaw);
                 selfFalls += shot.ShooterOff && !shot.TargetOff ? 1 : 0;
                 if (!plan.CanKnockOff)
                 {
@@ -310,52 +313,42 @@ namespace KeshipinXr
 
             var hits = easy.x + hard.x;
             Check("max power knocks off in " + Rate(atMax, reachable) + " of reachable situations", atMax >= reachable * 0.9f);
-            Check("drawn power knocks off in " + Rate(hits, reachable), hits >= reachable * 0.3f && hits <= reachable * 0.4f);
+            Check("drawn power knocks off in " + Rate(hits, reachable), hits >= reachable * 0.4f && hits <= reachable * 0.6f);
             Check("short and near-edge shots knock off more: " + Rate(easy.x, easy.y) + " against " + Rate(hard.x, hard.y), easy.x * hard.y > hard.x * easy.y);
             Check("CPU falls by itself in " + Rate(selfFalls, situations), selfFalls <= situations * 0.01f);
             Note("unreachable situations knocked off anyway: " + drawn + ", all situations " + Rate(hits + drawn, situations));
         }
 
-        void NoteMatches()
+        /// <summary>Plays whole matches between the CPU and a scripted player who aims at the centre and judges power by eye.</summary>
+        void VerifyMatches()
         {
+            const int matches = 300;
+            const int longest = 20;
             var random = new System.Random(11);
-            var shots = 0;
-            var knockOffs = 0;
-            var selfFalls = 0;
-            var playerKnockOffs = 0;
-            var playerShots = 0;
-            for (var match = 0; match < 60; match++)
+            var playerWins = 0;
+            var cpuWins = 0;
+            var playerFalls = 0;
+            var cpuFalls = 0;
+            var decidedAt = new int[longest + 1];
+            for (var match = 0; match < matches; match++)
             {
-                var at = new[] { new Vector3(0f, 0f, -0.12f), new Vector3(0f, 0f, 0.12f) };
-                var yaw = new float[2];
-                for (var turn = 0; turn < 24; turn++)
+                var at = new[] { PlayerStart, CpuStart };
+                var yaw = new[] { StartYaw, StartYaw };
+                for (var turn = 0; turn < longest * 2; turn++)
                 {
                     var side = turn % 2;
                     PoseEraser(0, at[0], yaw[0]);
                     PoseEraser(1, at[1], yaw[1]);
                     Physics.SyncTransforms();
-                    Vector3 direction;
-                    float power;
-                    if (side == 0)
-                    {
-                        direction = Quaternion.Euler(0f, (float)(random.NextDouble() * 12.0 - 6.0), 0f) * (at[1] - at[0]).normalized;
-                        power = 0.4f + 0.6f * (float)random.NextDouble();
-                        playerShots++;
-                    }
-                    else
-                    {
-                        var plan = PlanCpu();
-                        direction = new Vector3(plan.Direction.x, 0f, plan.Direction.y);
-                        power = ShotPhysics.PowerForDistance(Mathf.Lerp(plan.MinDistance, plan.MaxDistance, (float)random.NextDouble()));
-                        shots++;
-                    }
-
-                    var trial = RunTrial(at[side], at[1 - side], direction, power, yaw[1 - side], side, yaw[side]);
+                    var shot = side == 0 ? ScriptedPlayerShot(random, at[0], at[1]) : PlanCpu().Draw((float)random.NextDouble(), (float)random.NextDouble());
+                    var trial = RunTrial(at[side], at[1 - side], shot.LocalDirection, shot.Power01, yaw[1 - side], side, yaw[side]);
                     if (trial.TargetOff || trial.ShooterOff)
                     {
-                        knockOffs += side == 1 && trial.TargetOff ? 1 : 0;
-                        selfFalls += side == 1 && !trial.TargetOff ? 1 : 0;
-                        playerKnockOffs += side == 0 && trial.TargetOff ? 1 : 0;
+                        playerWins += side == 0 && trial.TargetOff ? 1 : 0;
+                        cpuWins += side == 1 && trial.TargetOff ? 1 : 0;
+                        playerFalls += side == 0 && !trial.TargetOff ? 1 : 0;
+                        cpuFalls += side == 1 && !trial.TargetOff ? 1 : 0;
+                        decidedAt[turn / 2 + 1]++;
                         break;
                     }
 
@@ -368,7 +361,28 @@ namespace KeshipinXr
                 }
             }
 
-            Note("60 simulated matches: CPU knock-offs per shot " + Rate(knockOffs, shots) + ", CPU self-falls " + selfFalls + ", player with 6 deg aim error " + Rate(playerKnockOffs, playerShots));
+            var paced = 0;
+            for (var i = 3; i <= 8; i++)
+            {
+                paced += decidedAt[i];
+            }
+
+            Note(matches + " matches: player knock-offs " + Rate(playerWins, matches) + ", CPU knock-offs " + Rate(cpuWins, matches) + ", player self-falls " + Rate(playerFalls, matches) + ", CPU self-falls " + Rate(cpuFalls, matches));
+            Note("matches decided on turn 1, 2, 3... of a side: " + string.Join(" ", decidedAt).Substring(2));
+            Check("the player wins " + Rate(playerWins + cpuFalls, matches), playerWins + cpuFalls >= matches * 0.4f && playerWins + cpuFalls <= matches * 0.6f);
+            Check("decided in 3-8 turns per side: " + Rate(paced, matches), paced >= matches * 0.5f);
+        }
+
+        /// <summary>Aims within 3 degrees of the centre with enough power to reach the edge, misjudged by up to 20%, and avoids overshooting the edge by more than 5 cm.</summary>
+        static ShotCommand ScriptedPlayerShot(System.Random random, Vector3 from, Vector3 to)
+        {
+            var direction = Quaternion.Euler(0f, (float)(random.NextDouble() * 6.0 - 3.0), 0f) * (to - from).normalized;
+            var line = new Vector2(direction.x, direction.z);
+            var gap = Vector3.Distance(from, to) - XrEraser.Width;
+            var wanted = gap + BoardFrame.RoomAlong(new Vector2(to.x, to.z), line) / 0.8f;
+            wanted *= 0.8f + 0.4f * (float)random.NextDouble();
+            var bold = BoardFrame.RoomAlong(new Vector2(from.x, from.z), line) + 0.05f;
+            return new ShotCommand { LocalDirection = direction, Power01 = ShotPhysics.PowerForDistance(Mathf.Min(wanted, bold)) };
         }
 
         void VerifyBlockedCpu()
@@ -387,6 +401,49 @@ namespace KeshipinXr
             RemoveObstaclesNow();
         }
 
+        void VerifyPlanCost()
+        {
+            const int plans = 200;
+            foreach (var spot in new[] { new Vector3(-0.18f, 0f, 0.06f), new Vector3(0.17f, 0f, 0.08f), new Vector3(0.17f, 0f, -0.08f), new Vector3(-0.2f, 0f, -0.1f) })
+            {
+                AddObstacle((ObstacleKind)obstacles.Count, spot);
+            }
+
+            var random = new System.Random(5);
+            var total = 0.0;
+            var slowest = 0.0;
+            for (var i = -1; i < plans; i++)
+            {
+                PoseEraser(0, new Vector3((float)random.NextDouble() * 0.5f - 0.25f, 0f, (float)random.NextDouble() * 0.3f - 0.15f), (float)random.NextDouble() * 360f);
+                PoseEraser(1, new Vector3((float)random.NextDouble() * 0.5f - 0.25f, 0f, (float)random.NextDouble() * 0.3f - 0.15f), (float)random.NextDouble() * 360f);
+                Physics.SyncTransforms();
+                var watchTime = Stopwatch.StartNew();
+                PlanCpu();
+                var spent = watchTime.Elapsed.TotalMilliseconds;
+                if (i >= 0)
+                {
+                    total += spent;
+                    slowest = Math.Max(slowest, spent);
+                }
+            }
+
+            RemoveObstaclesNow();
+            Check("planning around 4 obstacles takes " + (total / plans).ToString("F2") + " ms on average, " + slowest.ToString("F2") + " ms at worst", slowest < 5.0);
+        }
+
+        void VerifyArrowClip()
+        {
+            PoseEraser(0, new Vector3(0f, 0f, 0.12f));
+            Physics.SyncTransforms();
+            ShowAim(0, Vector3.forward, 0.2f);
+            var inside = aimArrow.Travel;
+            ShowAim(0, Vector3.forward, 1f);
+            var tip = 0.12f + XrEraser.Width * 0.5f + aimArrow.Travel;
+            Capture("25-arrow-past-edge");
+            aimArrow.Hide();
+            Check("a weak arrow keeps its " + Cm(inside) + ", a full-power one ends " + Cm(tip - BoardFrame.DepthMeters * 0.5f) + " past the edge", Mathf.Abs(inside - ShotPhysics.DistanceForPower(0.2f)) < 0.001f && Mathf.Abs(tip - BoardFrame.DepthMeters * 0.5f - ArrowPastEdge) < 0.001f);
+        }
+
         static string Rate(int count, int total)
         {
             return (100f * count / Mathf.Max(1, total)).ToString("F0") + "% (" + count + "/" + total + ")";
@@ -402,12 +459,6 @@ namespace KeshipinXr
             Physics.simulationMode = SimulationMode.Script;
             feedback.DisableFlash = feedback.DisableParticles = feedback.DisableHitstop = feedback.DisableAudio = true;
             phase = MatchPhase.PlaceObstacles;
-        }
-
-        void PoseEraser(int index, Vector3 local, float yaw = 0f)
-        {
-            var frame = boardLock.Frame;
-            erasers[index].ResetPose(frame.ToWorld(new Vector3(local.x, XrEraser.Height * 0.5f, local.z)), frame.Rotation * Quaternion.Euler(0f, yaw, 0f));
         }
 
         Trial RunTrial(Vector3 shooter, Vector3 target, Vector3 direction, float power, float targetYaw = 0f, int index = 0, float shooterYaw = 0f)

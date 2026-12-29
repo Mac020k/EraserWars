@@ -20,13 +20,9 @@ namespace KeshipinXr
             }
 
             var plan = CpuShotPlan.Choose(cpu.FootprintOn(board), player.FootprintOn(board), blocks, ice);
-            Shot = new ShotCommand
-            {
-                LocalDirection = new Vector3(plan.Direction.x, 0f, plan.Direction.y),
-                Power01 = ShotPhysics.PowerForDistance(Random.Range(plan.MinDistance, plan.MaxDistance)),
-                Kind = ShotKind.Flick,
-                EraserIndex = cpu.Index
-            };
+            var shot = plan.Draw(Random.value, Random.value);
+            shot.EraserIndex = cpu.Index;
+            Shot = shot;
             Telegraphing = true;
             SecondsLeft = TelegraphSeconds;
         }

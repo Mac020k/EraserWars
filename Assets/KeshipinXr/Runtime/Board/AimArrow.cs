@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace KeshipinXr
 {
-    /// <summary>Shows where a shot goes. The arrow is as long as the predicted travel.</summary>
+    /// <summary>Shows where a shot goes. The arrow is as long as the predicted travel, cut off just past the board edge.</summary>
     public sealed class AimArrow : MonoBehaviour
     {
         const float ModelTip = 0.05f;

@@ -17,9 +17,6 @@ namespace KeshipinXr
         public bool Fallen { get; private set; }
         public bool OnIce { get; private set; }
         public bool OverBoard { get; private set; }
-
-        /// <summary>Metres slid since the last launch or hit, in desk-friction units.</summary>
-        public float Slid { get; set; }
         public Color BaseColor { get; private set; }
 
         Renderer[] visualRenderers;
@@ -115,7 +112,6 @@ namespace KeshipinXr
         {
             Fallen = false;
             OverBoard = true;
-            Slid = 0f;
             gameObject.SetActive(true);
             Body.isKinematic = false;
             Body.constraints = Flat;
@@ -136,7 +132,6 @@ namespace KeshipinXr
         {
             var direction = new Vector2(command.LocalDirection.x, command.LocalDirection.z).normalized;
             var speed = ShotPhysics.SpeedFor(ShotPhysics.DistanceForPower(command.Power01));
-            Slid = 0f;
             SetMotion(new PlanarMotion { Velocity = direction * speed, Spin = ShotPhysics.LaunchSpin(FootprintOn(board), direction) * speed }, board);
             Trail.Clear();
         }

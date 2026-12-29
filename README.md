@@ -77,13 +77,19 @@ PC folders such as `Assets/_Project`, classroom scenes, Fish-Net, and Steam file
 
 Pull back from your eraser and release to shoot, or charge a finger flick.
 The eraser stays still while you pull, and an arrow shows the direction and how far it would slide.
+The arrow stops 4 cm past the board edge, so an arrow that crosses the edge means a free slide would fall off.
 
-`Runtime/Core/ShotPhysics.cs` measures shot power as free-slide distance, up to 47 cm on the desk.
-The aim arrow, the match, and the CPU all use it, so what the arrow shows is what the eraser does.
-Hits lose strength the farther the striker has already slid. An opening shot across the board only nudges the other eraser, and a close hit can knock it off.
+`Runtime/Core/ShotPhysics.cs` measures shot power as free-slide distance, up to 50 cm on the desk.
+The aim arrow, the match, and the CPU all use it.
+Erasers slow down at a constant rate, and a square hit passes on about 86% of the slide the striker has left.
+A full-power hit from 20 cm away sends the other eraser about 27 cm.
+
+You shoot first, which tends to pin the CPU near an edge.
+To make up for that, the CPU starts near the middle with more room behind it, and you start closer to your corner.
 
 `Runtime/Match/CpuShotPlan.cs` sets the CPU's power range from the gap to you, the room behind you, and whether one shot can knock you off.
-The CPU then draws a random power from that range.
+The top of the range is the power that reliably knocks you off, or the strongest safe push when that is out of reach.
+The CPU draws a random power from the range and aims near your centre with up to 2 degrees of error.
 Your shot strength setting does not affect the CPU.
 
 Coral marks your turn and light blue marks the CPU's turn. `Runtime/Core/TurnStyle.cs` holds both colors.
@@ -107,7 +113,7 @@ Text uses Zen Kaku Gothic New, whose license is in `Resources/KeshipinXr/Fonts/O
 
 ## Verify in the Editor
 
-`KeshipinXr.Editor.XrPlayProbe.RunGameplay` checks shot distances, hits, the pull, turn colors, and the CPU's knock-off rate.
+`KeshipinXr.Editor.XrPlayProbe.RunGameplay` checks shot distances, hits, the pull, turn colors, the CPU's knock-off rate and planning time, and the win rate of a scripted player over 300 matches.
 `KeshipinXr.Editor.XrPlayProbe.RunVerification` plays through the scenes in batch mode and drives input from code.
 Both write a report and screenshots to `Logs/keshipin-verify/`, and exit with 0 when every check passes.
 

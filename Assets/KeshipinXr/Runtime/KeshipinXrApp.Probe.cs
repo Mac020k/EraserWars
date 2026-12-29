@@ -120,15 +120,16 @@ namespace KeshipinXr
             pinch.Cancel(audio);
             hands.Probe.Held = false;
             PlaceErasers();
-            erasers[0].Launch(new ShotCommand { LocalDirection = Vector3.forward, Power01 = 0.6f }, boardLock.Frame);
+            var toCpu = (CpuStart - PlayerStart).normalized;
+            erasers[0].Launch(new ShotCommand { LocalDirection = toCpu, Power01 = 0.6f }, boardLock.Frame);
             phase = MatchPhase.Simulating;
             yield return new WaitForSeconds(0.12f);
             Capture("08-trail");
             Check("trail emits points=" + erasers[0].Trail.positionCount, erasers[0].Trail.positionCount > 1);
             PlaceErasers();
-            erasers[1].ResetPose(boardLock.Frame.ToWorld(new Vector3(0f, XrEraser.Height * 0.5f, -0.03f)), boardLock.Frame.Rotation);
+            PoseEraser(1, PlayerStart + toCpu * 0.09f, StartYaw);
             Physics.SyncTransforms();
-            Fire(new ShotCommand { LocalDirection = Vector3.forward, Power01 = 0.5f, Kind = ShotKind.PinchPull });
+            Fire(new ShotCommand { LocalDirection = toCpu, Power01 = 0.5f, Kind = ShotKind.PinchPull });
             probeTargetHit = null;
             var limit = Time.time + 3f;
             while (!probeTargetHit.HasValue && Time.time < limit)

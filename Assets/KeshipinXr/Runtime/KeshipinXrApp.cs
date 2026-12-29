@@ -12,6 +12,12 @@ namespace KeshipinXr
     public sealed partial class KeshipinXrApp : MonoBehaviour
     {
         const float HardHitSpeed = 1.5f;
+        const float ArrowPastEdge = 0.04f;
+        const float StartYaw = 58.6f;
+
+        /// <summary>The player shoots first, which pins the other eraser near an edge. The CPU starts with more room behind it to make up for that.</summary>
+        static readonly Vector3 PlayerStart = new Vector3(-0.149f, 0f, -0.091f);
+        static readonly Vector3 CpuStart = new Vector3(0.030f, 0f, 0.018f);
 
         readonly BoardFrame board = new BoardFrame();
         readonly List<XrEraser> erasers = new List<XrEraser>();
@@ -612,10 +618,11 @@ namespace KeshipinXr
             var shooter = erasers[side].FootprintOn(frame);
             var direction = new Vector2(localDirection.x, localDirection.z).normalized;
             var front = shooter.Centre + direction * shooter.Reach(direction);
+            var travel = ice.TravelFor(ShotPhysics.DistanceForPower(power01), shooter.Centre, direction);
             aimArrow.Show(
                 frame.ToWorld(new Vector3(front.x, 0f, front.y)),
                 Quaternion.LookRotation(frame.DirectionToWorld(new Vector3(direction.x, 0f, direction.y)), frame.Up),
-                ice.TravelFor(ShotPhysics.DistanceForPower(power01), shooter.Centre, direction),
+                Mathf.Min(travel, BoardFrame.RoomAlong(front, direction) + ArrowPastEdge),
                 TurnStyle.Accent(side));
         }
 
@@ -706,9 +713,15 @@ namespace KeshipinXr
             erasers[1].gameObject.SetActive(true);
             erasers[0].transform.SetParent(boardLock.Root, true);
             erasers[1].transform.SetParent(boardLock.Root, true);
-            erasers[0].ResetPose(boardLock.Frame.ToWorld(new Vector3(0f, XrEraser.Height * 0.5f, -0.12f)), boardLock.Frame.Rotation);
-            erasers[1].ResetPose(boardLock.Frame.ToWorld(new Vector3(0f, XrEraser.Height * 0.5f, 0.12f)), boardLock.Frame.Rotation);
+            PoseEraser(0, PlayerStart, StartYaw);
+            PoseEraser(1, CpuStart, StartYaw);
             Physics.SyncTransforms();
+        }
+
+        void PoseEraser(int index, Vector3 local, float yaw = 0f)
+        {
+            var frame = boardLock.Frame;
+            erasers[index].ResetPose(frame.ToWorld(new Vector3(local.x, XrEraser.Height * 0.5f, local.z)), frame.Rotation * Quaternion.Euler(0f, yaw, 0f));
         }
 
         void HideMatch()
@@ -1418,7 +1431,7 @@ namespace KeshipinXr
             var origin = FindAnyObjectByType<XROrigin>();
             var moved = erasers.Count > 0 && boardLock.Frame.Locked
                 && (erasers[0].Body.linearVelocity.sqrMagnitude > 0.0001f
-                    || Vector3.Distance(erasers[0].transform.position, boardLock.Frame.ToWorld(new Vector3(0f, XrEraser.Height * 0.5f, -0.12f))) > 0.01f
+                    || Vector3.Distance(erasers[0].transform.position, boardLock.Frame.ToWorld(PlayerStart + Vector3.up * XrEraser.Height * 0.5f)) > 0.01f
                     || erasers[0].Fallen
                     || erasers[1].Fallen);
             var cpuAlive = erasers.Count > 1 && !erasers[1].Fallen;
