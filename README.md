@@ -5,7 +5,7 @@ This Unity project lives on the `XR` branch of [Mac020k/EraserWars](https://gith
 The Windows PC game stays on `main`. This branch keeps only the XR game.
 
 You flick virtual erasers across a real desk and knock the CPU eraser off the edge.
-Books, pencil cases, and an ice card change the desk during the match.
+Books, pencil cases, and four magic cards change the match.
 
 The parent repository is [Mac020k/XRealAurathon](https://github.com/Mac020k/XRealAurathon).
 "KESHIPIN XR" is a working title.
@@ -94,10 +94,14 @@ Your shot strength setting does not affect the CPU.
 
 Coral marks your turn and light blue marks the CPU's turn. `Runtime/Core/TurnStyle.cs` holds both colors.
 
-The Ice Field card above the watch freezes a 12 x 10 cm patch of the desk for 18 seconds.
-Tap the card to select it, move the preview over the board, and press to place the ice.
-The card works once per player turn, then stays dimmed until your next turn.
-Hold the card for about half a second to enlarge it and read what it does.
+Four cards fan out above the watch on your turn: Ice Field, Bounce Pad, Big Eraser, and Second Wind.
+Tap a card to select it. Tap the same card again to clear the selection.
+Ice Field and Bounce Pad wait for a point on the desk, then place a patch or a 10 cm rubber circle.
+Big Eraser grows your eraser to 1.4 times its length and width. Second Wind rests this turn, then gives two weak shots on the next turn.
+One card works per player turn, then all four stay dimmed until your next turn.
+Hold a card for about half a second to enlarge it and read what it does.
+Marks around the eraser show a grown size, a heavy rest, a weak shot, and remaining shots.
+Ice and Bounce Pad stay visible on the desk.
 
 ## Visuals and UI
 
@@ -117,7 +121,7 @@ Full VR adds four legs, a tray, and a classroom with a chalkboard, windows, curt
 The classroom textures are copies of the PC project's `Tex_DeskGrain`, `Tex_Linoleum`, `Tex_WallPlaster`, `Tex_Cork`, `Tex_Schoolyard`, and `Tex_YardGround`.
 `Runtime/Board/ObstacleLook.cs` paints the book cover, denim pencil case, ruler scale, and ceramic cup at runtime, and `BoardSurface.shader` maps each painting by box side.
 
-Menus, settings, the watch, the Ice Field card, and the turn HUD share the widgets in `Runtime/Ui/`.
+Menus, settings, the watch, the four cards, and the turn HUD share the widgets in `Runtime/Ui/`.
 `UiGlass.shader` draws squircle, capsule, and circle glass surfaces.
 Windows appear in front of the head and follow it while the lock in the top-right corner is open.
 Press the lock to close it. It turns red, and the window stays in the room.
@@ -128,7 +132,7 @@ The X to the right of the lock closes settings, how to play, and the board statu
 The watch opens its windows when a press ends.
 A tap opens settings, a slide of 2 cm to the left opens how to play, and a slide of 2 cm to the right opens the board status.
 While you press, the large white icon on the watch face is the window that opens on release. Slide back toward the start to return to settings.
-How to play explains the game in four lines. The board status lists whether the board is placed, the obstacle count, each ice patch and its remaining seconds, and, during a match, the turn and the time left.
+How to play explains the game in four lines. The board status lists whether the board is placed, the obstacle count, each ice patch and bounce pad with its remaining seconds, and, during a match, the turn, the time left, and the active effects.
 `Runtime/Core/WatchSlide.cs` holds the slide distances, and `Runtime/Ui/WatchFaceMarks.cs` draws the book and board icons from glass shapes, without SVG files.
 
 Text uses Zen Kaku Gothic New, whose license is in `Resources/KeshipinXr/Fonts/OFL.txt`.

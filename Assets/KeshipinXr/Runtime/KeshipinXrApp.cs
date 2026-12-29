@@ -33,6 +33,7 @@ namespace KeshipinXr
         AimArrow aimArrow;
         TurnMarker turnMarker;
         IceFieldController ice;
+        BouncePadController bounce;
         FeedbackDirector feedback;
         XrAudio audio;
         WristWatchController watch;
@@ -48,6 +49,13 @@ namespace KeshipinXr
         ObstacleKind nextObstacle = ObstacleKind.Book;
         DeskObstacleActor heldObstacle;
         DeskObstacleActor selectedObstacle;
+        bool grown;
+        bool heavy;
+        bool resting;
+        float restUntil;
+        bool weakShot;
+        bool weakPending;
+        int shotsLeft = 1;
         Canvas obstacleEditCanvas;
         WorldButton[] obstacleEditButtons;
         float settleTimer;
@@ -85,6 +93,7 @@ namespace KeshipinXr
             TickDesktopCamera();
             hands.Tick(boardLock.Frame, erasers);
             ice.Tick(Time.deltaTime);
+            bounce.Tick(Time.deltaTime);
             viewStage.Follow(boardLock.Frame, settings.View);
             var held = !hands.UsingDesktopFallback && (hands.Right.Tracked ? hands.Right.Pinching : hands.Left.Pinching);
             pinchEdge = held && !pinchHeld;
@@ -95,6 +104,7 @@ namespace KeshipinXr
             TickIcePreview();
             TickTurnMarker();
             TickHud();
+            TickMarksNow();
             WristWatchController.ProbePress = false;
         }
 
@@ -113,7 +123,7 @@ namespace KeshipinXr
                 TickIce(erasers[i]);
             }
 
-            if (ShotPhysics.Step(erasers, boardLock.Frame, dt, out var hit))
+            if (ShotPhysics.Step(erasers, boardLock.Frame, dt, bounce, out var hit))
             {
                 OnErasersCollided(hit);
             }
@@ -168,6 +178,8 @@ namespace KeshipinXr
             turnMarker.Build();
             ice = gameObject.AddComponent<IceFieldController>();
             ice.Bind(boardLock.Frame);
+            bounce = gameObject.AddComponent<BouncePadController>();
+            bounce.Bind(boardLock.Frame);
             audio = gameObject.AddComponent<XrAudio>();
             audio.Bind(settings);
             feedback = gameObject.AddComponent<FeedbackDirector>();
@@ -516,6 +528,11 @@ namespace KeshipinXr
                 return;
             }
 
+            if (watch.ConsumeSelfUse(out var selfCard) && phase == MatchPhase.PlayerTurn)
+            {
+                UseSelfCard(selfCard);
+            }
+
             if (watch.CardSelected && phase == MatchPhase.PlayerTurn)
             {
                 phase = MatchPhase.CardTargeting;
@@ -524,10 +541,23 @@ namespace KeshipinXr
             switch (phase)
             {
                 case MatchPhase.PlayerTurn:
+                    if (resting)
+                    {
+                        if (Time.time >= restUntil)
+                        {
+                            resting = false;
+                            BeginCpu();
+                        }
+
+                        break;
+                    }
+
                     turnTimer -= Time.deltaTime;
                     TickPlayerShot();
                     if (turnTimer <= 0f)
                     {
+                        weakShot = false;
+                        shotsLeft = 1;
                         BeginCpu();
                     }
 
@@ -542,10 +572,7 @@ namespace KeshipinXr
                     var local = boardLock.Frame.ToLocal(PointerOnDesk());
                     if (PointerPressed() && boardLock.Frame.ContainsLocal(local))
                     {
-                        ice.AddPatch(local);
-                        audio.PlayIce(PointerOnDesk());
-                        watch.SpendCard();
-                        phase = MatchPhase.PlayerTurn;
+                        PlaceSelectedCard(local);
                     }
 
                     break;
@@ -557,7 +584,17 @@ namespace KeshipinXr
                         {
                             if (lastShotIndex == 0)
                             {
-                                BeginCpu();
+                                if (weakShot && shotsLeft > 1 && !erasers[1].Fallen)
+                                {
+                                    shotsLeft--;
+                                    phase = MatchPhase.PlayerTurn;
+                                }
+                                else
+                                {
+                                    weakShot = false;
+                                    shotsLeft = 1;
+                                    BeginCpu();
+                                }
                             }
                             else
                             {
@@ -589,7 +626,8 @@ namespace KeshipinXr
 
         void TickPlayerShot()
         {
-            if (flick.Tick(hands, boardLock.Frame, erasers, 0, audio, settings.ShotStrength, out var flickShot))
+            var strength = settings.ShotStrength * (weakShot ? MagicCard.WeakShot : 1f);
+            if (flick.Tick(hands, boardLock.Frame, erasers, 0, audio, strength, out var flickShot))
             {
                 Fire(flickShot);
                 return;
@@ -600,7 +638,7 @@ namespace KeshipinXr
                 return;
             }
 
-            if (pinch.Tick(hands, boardLock.Frame, erasers, 0, audio, feedback, settings.ShotStrength, out var pinchShot))
+            if (pinch.Tick(hands, boardLock.Frame, erasers, 0, audio, feedback, strength, out var pinchShot))
             {
                 Fire(pinchShot);
             }
@@ -633,12 +671,23 @@ namespace KeshipinXr
                 var local = boardLock.Frame.ToLocal(PointerOnDesk());
                 if (boardLock.Frame.ContainsLocal(local))
                 {
-                    ice.ShowPreview(local);
+                    if (watch.SelectedKind == MagicCardKind.BouncePad)
+                    {
+                        bounce.ShowPreview(local);
+                        ice.HidePreview();
+                    }
+                    else
+                    {
+                        ice.ShowPreview(local);
+                        bounce.HidePreview();
+                    }
+
                     return;
                 }
             }
 
             ice.HidePreview();
+            bounce.HidePreview();
         }
 
         /// <summary>The side the board and HUD are colored for: whoever aims, or whoever shot last while things still move.</summary>
@@ -727,7 +776,7 @@ namespace KeshipinXr
 
             CancelAim();
             phase = MatchPhase.CpuTurn;
-            cpu.BeginTurn(erasers[1], erasers[0], obstacles, ice, boardLock.Frame);
+            cpu.BeginTurn(erasers[1], erasers[0], obstacles, ice, bounce, boardLock.Frame);
         }
 
         void BeginPlayer()
@@ -737,14 +786,28 @@ namespace KeshipinXr
                 return;
             }
 
+            ClearTurnEffects();
             watch.ReadyCard();
             phase = MatchPhase.PlayerTurn;
             turnTimer = settings.TurnSeconds;
+            if (weakPending)
+            {
+                weakShot = true;
+                shotsLeft = 2;
+                weakPending = false;
+            }
+            else
+            {
+                weakShot = false;
+                shotsLeft = 1;
+            }
         }
 
         void StartMatch()
         {
+            ClearMatchEffects();
             ice.Clear();
+            bounce.Clear();
             PlaceErasers();
             lastShotIndex = 1;
             watch.ReadyCard();
@@ -779,7 +842,9 @@ namespace KeshipinXr
         {
             cpu.Cancel();
             ClearObstacles();
+            ClearMatchEffects();
             ice.Clear();
+            bounce.Clear();
             boardLock.RelockClear();
             boardLock.SetVisible(false);
             for (var i = 0; i < erasers.Count; i++)
@@ -998,6 +1063,7 @@ namespace KeshipinXr
                     }
 
                     cpu.Cancel();
+                    ClearMatchEffects();
                     ShowScreen(AppScreen.Result);
                     return;
                 }
@@ -1007,6 +1073,8 @@ namespace KeshipinXr
         void TickIce(XrEraser eraser)
         {
             var onIce = ice.Contains(eraser.Body.position);
+            eraser.SetOnBounce(bounce.Contains(eraser.Body.position));
+            TickMarks(eraser);
             if (onIce == eraser.OnIce)
             {
                 return;
@@ -1128,7 +1196,128 @@ namespace KeshipinXr
                 iceRemaining[i] = ice.Patches[i].Data.RemainingSeconds;
             }
 
-            return new WatchBoardGlance(boardLock.Frame.Locked, obstacles.Count, iceRemaining, screen == AppScreen.Play ? GlanceAtTurn() : null);
+            var bounceRemaining = new float[bounce.Pads.Count];
+            for (var i = 0; i < bounce.Pads.Count; i++)
+            {
+                bounceRemaining[i] = bounce.Pads[i].Data.RemainingSeconds;
+            }
+
+            return new WatchBoardGlance(boardLock.Frame.Locked, obstacles.Count, iceRemaining, bounceRemaining, EffectLine(), screen == AppScreen.Play ? GlanceAtTurn() : null);
+        }
+
+        string EffectLine()
+        {
+            if (screen != AppScreen.Play)
+            {
+                return "";
+            }
+
+            var parts = new List<string>();
+            if (grown)
+            {
+                parts.Add(settings.T("巨大化", "Grown"));
+            }
+
+            if (heavy)
+            {
+                parts.Add(settings.T("重い", "Heavy"));
+            }
+
+            if (weakShot)
+            {
+                parts.Add(settings.T("弱い弾き", "Weak flick"));
+                parts.Add(settings.T("残り " + shotsLeft + " 回", shotsLeft + " left"));
+            }
+
+            return string.Join(settings.T("、", ", "), parts);
+        }
+
+        void PlaceSelectedCard(Vector3 local)
+        {
+            if (watch.SelectedKind == MagicCardKind.BouncePad)
+            {
+                bounce.AddPad(local);
+            }
+            else
+            {
+                ice.AddPatch(local);
+                audio.PlayIce(PointerOnDesk());
+            }
+
+            watch.SpendCard();
+            phase = MatchPhase.PlayerTurn;
+        }
+
+        void UseSelfCard(MagicCardKind kind)
+        {
+            switch (kind)
+            {
+                case MagicCardKind.BigEraser:
+                    grown = true;
+                    erasers[0].SetSizeScale(MagicCard.GrowScale);
+                    break;
+                case MagicCardKind.SecondWind:
+                    heavy = true;
+                    erasers[0].SetHeavy(true);
+                    resting = true;
+                    restUntil = Time.time + 0.9f;
+                    weakPending = true;
+                    CancelAim();
+                    break;
+                case MagicCardKind.IceField:
+                case MagicCardKind.BouncePad:
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
+            }
+        }
+
+        void ClearTurnEffects()
+        {
+            grown = false;
+            heavy = false;
+            resting = false;
+            restUntil = 0f;
+            if (erasers.Count > 0)
+            {
+                erasers[0].SetSizeScale(1f);
+                erasers[0].SetHeavy(false);
+            }
+        }
+
+        void ClearMatchEffects()
+        {
+            ClearTurnEffects();
+            weakShot = false;
+            weakPending = false;
+            shotsLeft = 1;
+        }
+
+        void TickMarksNow()
+        {
+            for (var i = 0; i < erasers.Count; i++)
+            {
+                TickMarks(erasers[i]);
+            }
+        }
+
+        void TickMarks(XrEraser eraser)
+        {
+            if (eraser.Marks == null)
+            {
+                return;
+            }
+
+            var player = eraser.Index == 0;
+            eraser.Marks.Show(
+                player && grown,
+                player && heavy,
+                player && weakShot,
+                player && weakShot ? shotsLeft : 0,
+                eraser.OnIce,
+                eraser.OnBounce,
+                settings.ReduceEffects,
+                settings.ReduceFlash);
         }
 
         WatchTurnGlance? GlanceAtTurn()
@@ -1315,10 +1504,25 @@ namespace KeshipinXr
             switch (phase)
             {
                 case MatchPhase.PlayerTurn:
-                    hudText.text = settings.T("あなたの番  ", "Your turn  ") + settings.Seconds(turnTimer);
+                    if (resting)
+                    {
+                        hudText.text = settings.T("ひとやすみ", "Second Wind");
+                    }
+                    else if (weakShot)
+                    {
+                        var shot = shotsLeft >= 2 ? "1 / 2" : "2 / 2";
+                        hudText.text = settings.T("あなたの番  ", "Your turn  ") + shot;
+                    }
+                    else
+                    {
+                        hudText.text = settings.T("あなたの番  ", "Your turn  ") + settings.Seconds(turnTimer);
+                    }
+
                     break;
                 case MatchPhase.CardTargeting:
-                    hudText.text = settings.T("凍らせる場所を選ぶ", "Choose where to freeze");
+                    hudText.text = watch.SelectedKind == MagicCardKind.BouncePad
+                        ? settings.T("置く場所を選ぶ", "Choose where to place")
+                        : settings.T("凍らせる場所を選ぶ", "Choose where to freeze");
                     break;
                 case MatchPhase.Simulating:
                     hudText.text = settings.T("止まるまで待つ", "Wait for it to stop");

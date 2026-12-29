@@ -134,15 +134,31 @@ namespace KeshipinXr
         /// <summary>Seconds left on each ice patch, in the same order as IceFieldController.Patches.</summary>
         public readonly float[] IceRemaining;
 
+        /// <summary>Seconds left on each bounce pad.</summary>
+        public readonly float[] BounceRemaining;
+
+        public readonly int BouncePads;
+
+        /// <summary>One line of card effects during a match, or empty.</summary>
+        public readonly string Effects;
+
         /// <summary>Null outside a match.</summary>
         public readonly WatchTurnGlance? Turn;
 
         public WatchBoardGlance(bool boardPlaced, int obstacles, float[] iceRemaining, WatchTurnGlance? turn)
+            : this(boardPlaced, obstacles, iceRemaining, Array.Empty<float>(), "", turn)
+        {
+        }
+
+        public WatchBoardGlance(bool boardPlaced, int obstacles, float[] iceRemaining, float[] bounceRemaining, string effects, WatchTurnGlance? turn)
         {
             BoardPlaced = boardPlaced;
             Obstacles = obstacles;
             IceRemaining = iceRemaining ?? Array.Empty<float>();
             IcePatches = IceRemaining.Length;
+            BounceRemaining = bounceRemaining ?? Array.Empty<float>();
+            BouncePads = BounceRemaining.Length;
+            Effects = effects ?? "";
             Turn = turn;
         }
     }

@@ -19,6 +19,16 @@ namespace KeshipinXr
         public bool OnIce { get; private set; }
         public bool OverBoard { get; private set; }
         public Color BaseColor { get; private set; }
+        public float SizeScale { get; private set; } = 1f;
+        public bool Heavy { get; private set; }
+        public bool OnBounce { get; private set; }
+        public float LengthNow => Length * SizeScale;
+        public float WidthNow => Width * SizeScale;
+        public EraserMarks Marks { get; private set; }
+        bool weakLook;
+        bool cubeVisual;
+        Vector3 builtVisualScale;
+        BoxCollider box;
 
         Renderer[] visualRenderers;
         Color[] restColors;
@@ -63,7 +73,7 @@ namespace KeshipinXr
             Body.interpolation = RigidbodyInterpolation.Interpolate;
             Body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             gameObject.layer = Layer;
-            var box = gameObject.AddComponent<BoxCollider>();
+            box = gameObject.AddComponent<BoxCollider>();
             box.size = new Vector3(Length, Height, Width);
             box.contactOffset = 0.001f;
             box.sharedMaterial = ShotPhysics.SlideMaterial;
@@ -84,9 +94,11 @@ namespace KeshipinXr
                 Destroy(visual.GetComponent<Collider>());
                 visual.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateLit(color);
                 Visual = visual.transform;
+                cubeVisual = true;
             }
 
-            visualRestScale = Visual.localScale;
+            builtVisualScale = Visual.localScale;
+            visualRestScale = builtVisualScale;
             visualRenderers = Visual.GetComponentsInChildren<Renderer>(true);
             restColors = new Color[visualRenderers.Length];
             for (var i = 0; i < visualRenderers.Length; i++)
@@ -95,6 +107,8 @@ namespace KeshipinXr
             }
 
             block = new MaterialPropertyBlock();
+            Marks = gameObject.AddComponent<EraserMarks>();
+            Marks.Bind(this);
 
             var trailGo = new GameObject("Trail");
             trailGo.transform.SetParent(transform, false);
@@ -127,6 +141,43 @@ namespace KeshipinXr
             Trail.Clear();
             Trail.emitting = false;
             SetOnIce(false);
+            SetOnBounce(false);
+            SetSizeScale(1f);
+            SetHeavy(false);
+            SetWeakLook(false);
+            Marks.HideAll();
+        }
+
+        public void SetSizeScale(float scale)
+        {
+            SizeScale = scale;
+            if (box != null)
+            {
+                box.size = new Vector3(LengthNow, Height, WidthNow);
+            }
+
+            if (Visual != null)
+            {
+                Visual.localScale = cubeVisual
+                    ? new Vector3(LengthNow, Height, WidthNow)
+                    : new Vector3(builtVisualScale.x * scale, builtVisualScale.y, builtVisualScale.z * scale);
+                visualRestScale = Visual.localScale;
+            }
+        }
+
+        public void SetHeavy(bool value)
+        {
+            Heavy = value;
+        }
+
+        public void SetOnBounce(bool value)
+        {
+            OnBounce = value;
+        }
+
+        public void SetWeakLook(bool value)
+        {
+            weakLook = value;
         }
 
         public void Launch(ShotCommand command, BoardFrame board)
@@ -141,7 +192,7 @@ namespace KeshipinXr
         {
             var local = board.ToLocal(Body.position);
             var axis = board.DirectionToLocal(Body.rotation * Vector3.right);
-            return new Footprint { HalfSize = new Vector2(Length, Width) * 0.5f, Centre = new Vector2(local.x, local.z), Yaw = Mathf.Atan2(-axis.z, axis.x) };
+            return new Footprint { HalfSize = new Vector2(LengthNow, WidthNow) * 0.5f, Centre = new Vector2(local.x, local.z), Yaw = Mathf.Atan2(-axis.z, axis.x) };
         }
 
         public PlanarMotion MotionOn(BoardFrame board)
@@ -255,7 +306,13 @@ namespace KeshipinXr
                 for (var i = 0; i < visualRenderers.Length; i++)
                 {
                     visualRenderers[i].GetPropertyBlock(block);
-                    block.SetColor("_BaseColor", restColors[i]);
+                    var color = restColors[i];
+                    if (weakLook)
+                    {
+                        color = Color.Lerp(color, Color.white, 0.35f);
+                    }
+
+                    block.SetColor("_BaseColor", color);
                     visualRenderers[i].SetPropertyBlock(block);
                 }
             }
@@ -277,7 +334,7 @@ namespace KeshipinXr
             var lift = 0.012f * hop.Amount * 4f * air * (1f - air);
             var rock = 14f * hop.Amount * (1f - hop.Progress) * Mathf.Sin(hop.Progress * Mathf.PI * 4f);
             Visual.localRotation = Quaternion.AngleAxis(rock, hop.Axis);
-            Visual.localPosition = Vector3.up * (lift + Mathf.Abs(Mathf.Sin(rock * Mathf.Deg2Rad)) * Length * 0.5f);
+            Visual.localPosition = Vector3.up * (lift + Mathf.Abs(Mathf.Sin(rock * Mathf.Deg2Rad)) * LengthNow * 0.5f);
         }
 
         /// <summary>Scale that lengthens the given axis by amount and thins the others to match.</summary>

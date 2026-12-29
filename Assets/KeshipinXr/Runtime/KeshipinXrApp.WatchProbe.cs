@@ -44,7 +44,7 @@ namespace KeshipinXr
             CaptureWatch("04c-press-board");
             yield return Release();
             Check("a right slide opens the board status, not settings", watch.State == WatchUiState.BoardOpen);
-            Check("the board status says the board is not placed: " + BoardText(), watch.BoardValue(0) == "まだ置いていない" && watch.BoardValue(3) == "" && watch.BoardValue(4) == "");
+            Check("the board status says the board is not placed: " + BoardText(), watch.BoardValue(0) == "まだ置いていない" && watch.BoardValue(4) == "" && watch.BoardValue(5) == "");
             Capture("04f-board-empty");
             yield return Press(watch.Find("boardClose"));
             Check("closing the board status returns to the menu", !watch.OverlayOpen && menuCanvas.gameObject.activeSelf);
@@ -218,7 +218,7 @@ namespace KeshipinXr
         IEnumerator VerifyBoardBeforeMatch()
         {
             yield return OpenFromFace(Chosen);
-            Check("the board status counts obstacles and leaves out the turn: " + BoardText(), watch.BoardValue(0) == "置いてある" && watch.BoardValue(1) == "4 個" && watch.BoardValue(2) == "なし" && watch.BoardValue(3) == "" && watch.BoardValue(4) == "");
+            Check("the board status counts obstacles and leaves out the turn: " + BoardText(), watch.BoardValue(0) == "置いてある" && watch.BoardValue(1) == "4 個" && watch.BoardValue(2) == "なし" && watch.BoardValue(3) == "なし" && watch.BoardValue(4) == "");
             hands.Probe.Point = boardLock.Frame.ToWorld(new Vector3(0f, 0f, 0.15f));
             WristWatchController.ProbePress = true;
             yield return Settle();
@@ -230,7 +230,7 @@ namespace KeshipinXr
         IEnumerator VerifyBoardInMatch()
         {
             yield return OpenFromFace(Chosen);
-            Check("in a match the board status shows the turn and the time: " + BoardText(), watch.BoardValue(3) == "あなた" && watch.BoardValue(4) == settings.Seconds(turnTimer) && !hudCanvas.gameObject.activeSelf);
+            Check("in a match the board status shows the turn and the time: " + BoardText(), watch.BoardValue(4) == "あなた" && watch.BoardValue(5) == settings.Seconds(turnTimer) && !hudCanvas.gameObject.activeSelf);
             hands.Probe.Point = erasers[0].transform.position;
             yield return Hold();
             Check("an open window blocks shots", !pinch.Busy && phase == MatchPhase.PlayerTurn);
@@ -254,6 +254,13 @@ namespace KeshipinXr
         IEnumerator VerifyBoardIce()
         {
             yield return OpenFromFace(Chosen);
+            if (ice.Patches.Count == 0)
+            {
+                Check("the board status shows the ice and its time: " + BoardText(), false);
+                yield return Press(watch.Find("boardClose"));
+                yield break;
+            }
+
             Check("the board status shows the ice and its time: " + BoardText(), watch.BoardValue(2) == "1 か所、あと " + settings.Seconds(ice.Patches[0].Data.RemainingSeconds));
             Capture("06c-board-match");
             ice.AddPatch(new Vector3(0.08f, 0f, -0.04f));
@@ -267,7 +274,7 @@ namespace KeshipinXr
         IEnumerator VerifyBoardOnCpuTurn()
         {
             yield return OpenFromFace(Chosen);
-            Check("the board status shows the CPU's turn: " + BoardText(), phase == MatchPhase.CpuTurn && watch.BoardValue(3) == "CPU" && watch.BoardValue(4) == settings.Seconds(cpu.SecondsLeft));
+            Check("the board status shows the CPU's turn: " + BoardText(), phase == MatchPhase.CpuTurn && watch.BoardValue(4) == "CPU" && watch.BoardValue(5) == settings.Seconds(cpu.SecondsLeft));
             yield return Press(watch.Find("boardClose"));
         }
 

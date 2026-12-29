@@ -15,7 +15,10 @@ namespace KeshipinXr
         Rotate = 5,
         Kind = 6,
         Trash = 7,
-        Snowflake = 8
+        Snowflake = 8,
+        BouncePad = 9,
+        BigEraser = 10,
+        SecondWind = 11
     }
 
     /// <summary>One icon path in a 24-unit SVG view box. A stroke of 0 fills the path with the even-odd rule.</summary>
@@ -75,6 +78,12 @@ namespace KeshipinXr
                     return new UiDrawing("trash", 1.8f, "M4.5 6.5 L19.5 6.5 M9 6.5 L9 4 L15 4 L15 6.5 M6.5 6.5 L7.4 20 L16.6 20 L17.5 6.5 M10.2 10.5 L10.2 16 M13.8 10.5 L13.8 16");
                 case UiGlyph.Snowflake:
                     return new UiDrawing("snowflake", 1.5f, "M12 12 L12 2.4 M9.321 4.507 L12 6.6 L14.679 4.507 M12 12 L20.314 7.2 M17.15 5.933 L16.677 9.3 L19.829 10.574 M12 12 L20.314 16.8 M19.829 13.426 L16.677 14.7 L17.15 18.067 M12 12 L12 21.6 M14.679 19.493 L12 17.4 L9.321 19.493 M12 12 L3.686 16.8 M6.85 18.067 L7.323 14.7 L4.171 13.426 M12 12 L3.686 7.2 M4.171 10.574 L7.323 9.3 L6.85 5.933");
+                case UiGlyph.BouncePad:
+                    return new UiDrawing("bounce-pad", 1.6f, "M18 14.2 C18 17.514 15.314 20.2 12 20.2 C8.686 20.2 6 17.514 6 14.2 C6 10.886 8.686 8.2 12 8.2 C15.314 8.2 18 10.886 18 14.2 Z M14.4 14.2 C14.4 15.525 13.325 16.6 12 16.6 C10.675 16.6 9.6 15.525 9.6 14.2 C9.6 12.875 10.675 11.8 12 11.8 C13.325 11.8 14.4 12.875 14.4 14.2 Z M5.2 8.4 C8.1 4.8 15.9 4.8 18.8 8.4 M7.4 6.1 C9.4 3.8 14.6 3.8 16.6 6.1");
+                case UiGlyph.BigEraser:
+                    return new UiDrawing("big-eraser", 1.6f, "M8.2 9.2 L15.8 9.2 L15.8 14.8 L8.2 14.8 Z M5.4 6.6 L18.6 6.6 L18.6 17.4 L5.4 17.4 Z M3.6 4.6 L7.2 4.6 M3.6 4.6 L3.6 8.2 M20.4 4.6 L16.8 4.6 M20.4 4.6 L20.4 8.2 M3.6 19.4 L7.2 19.4 M3.6 19.4 L3.6 15.8 M20.4 19.4 L16.8 19.4 M20.4 19.4 L20.4 15.8");
+                case UiGlyph.SecondWind:
+                    return new UiDrawing("second-wind", 1.6f, "M8.2 4.4 L10.2 4.4 L10.2 11.2 L8.2 11.2 Z M13.8 4.4 L15.8 4.4 L15.8 11.2 L13.8 11.2 Z M6.4 14.2 L12 18.1 L17.6 14.2 M6.4 17.4 L12 21.3 L17.6 17.4");
                 default:
                     throw new ArgumentOutOfRangeException(nameof(glyph), glyph, null);
             }

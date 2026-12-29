@@ -50,6 +50,7 @@ namespace KeshipinXr
         public Vector2 TargetVelocity;
         public Vector2 StrikerVelocity;
         public Vector2 StrikerCentre;
+        public Vector2 Contact;
 
         /// <summary>Share of the striker's remaining slide that the target receives.</summary>
         public float Transfer => TargetVelocity.sqrMagnitude;
@@ -73,8 +74,9 @@ namespace KeshipinXr
         public const float DeskDeceleration = 4f;
         public const float IceDeceleration = 0.6f;
         public const float FixedStep = 0.005f;
+        public const float EraserRestitution = 0.85f;
 
-        const float Restitution = 0.85f;
+        const float Restitution = EraserRestitution;
         const float FaceGrip = 0.35f;
         const float RoundedEdges = 0.35f;
         const float ImpactGyration = 0.02f;
@@ -161,6 +163,11 @@ namespace KeshipinXr
 
         public static bool TryForecast(Footprint shooter, Footprint target, Vector2 direction, float limit, out HitForecast forecast)
         {
+            return TryForecast(shooter, target, direction, limit, EraserRestitution, 1f, 1f, out forecast);
+        }
+
+        public static bool TryForecast(Footprint shooter, Footprint target, Vector2 direction, float limit, float restitution, float strikerSpeedScale, float targetSpeedScale, out HitForecast forecast)
+        {
             forecast = new HitForecast { Travel = TravelToContact(shooter, target, direction, limit), Target = target };
             if (float.IsPositiveInfinity(forecast.Travel))
             {
@@ -170,14 +177,17 @@ namespace KeshipinXr
             var striking = new PlanarMotion { Velocity = direction, Spin = LaunchSpin(shooter, direction) };
             var struck = new PlanarMotion();
             var striker = shooter.After(striking, forecast.Travel);
-            if (!TryContact(striker, target, out var contact) || Resolve(contact, striker, target, ref striking, ref struck) <= 0f)
+            if (!TryContact(striker, target, out var contact) || Resolve(contact, striker, target, ref striking, ref struck, restitution) <= 0f)
             {
                 return false;
             }
 
+            striking.Velocity *= strikerSpeedScale;
+            struck.Velocity *= targetSpeedScale;
             forecast.TargetVelocity = struck.Velocity;
             forecast.StrikerVelocity = striking.Velocity;
             forecast.StrikerCentre = striker.Centre;
+            forecast.Contact = contact.Point;
             return true;
         }
 
@@ -214,6 +224,11 @@ namespace KeshipinXr
         /// <summary>Resolves one planar impulse from the current motion. Returns the closing speed, or 0 when the pair already separates.</summary>
         public static float Resolve(FootprintContact contact, Footprint striker, Footprint target, ref PlanarMotion striking, ref PlanarMotion struck)
         {
+            return Resolve(contact, striker, target, ref striking, ref struck, Restitution);
+        }
+
+        public static float Resolve(FootprintContact contact, Footprint striker, Footprint target, ref PlanarMotion striking, ref PlanarMotion struck, float restitution)
+        {
             var strikerArm = contact.Point - striker.Centre;
             var targetArm = contact.Point - target.Centre;
             var relative = striking.At(strikerArm) - struck.At(targetArm);
@@ -229,7 +244,7 @@ namespace KeshipinXr
             var strikerLever = Lever(strikerArm, line);
             var targetLever = Lever(targetArm, line);
             const float inertia = ImpactGyration * ImpactGyration;
-            var impulse = (1f + Restitution) * Vector2.Dot(relative, line) / (2f + (strikerLever * strikerLever + targetLever * targetLever) / inertia);
+            var impulse = (1f + restitution) * Vector2.Dot(relative, line) / (2f + (strikerLever * strikerLever + targetLever * targetLever) / inertia);
             striking.Velocity -= line * impulse;
             striking.Spin -= strikerLever * impulse / inertia;
             struck.Velocity += line * impulse;
@@ -239,6 +254,11 @@ namespace KeshipinXr
 
         /// <summary>Runs before each physics step, both in play and under Physics.Simulate.</summary>
         public static bool Step(IReadOnlyList<XrEraser> erasers, BoardFrame board, float dt, out EraserHit hit)
+        {
+            return Step(erasers, board, dt, null, out hit);
+        }
+
+        public static bool Step(IReadOnlyList<XrEraser> erasers, BoardFrame board, float dt, BouncePadController bounce, out EraserHit hit)
         {
             hit = default;
             for (var i = 0; i < erasers.Count; i++)
@@ -250,7 +270,7 @@ namespace KeshipinXr
             }
 
             return erasers.Count == 2 && erasers[0].OverBoard && erasers[1].OverBoard
-                && Collide(erasers[0], erasers[1], board, dt, out hit);
+                && Collide(erasers[0], erasers[1], board, dt, bounce, out hit);
         }
 
         static void Brake(XrEraser eraser, BoardFrame board, float dt)
@@ -270,7 +290,7 @@ namespace KeshipinXr
             eraser.SetMotion(motion, board);
         }
 
-        static bool Collide(XrEraser striker, XrEraser target, BoardFrame board, float dt, out EraserHit hit)
+        static bool Collide(XrEraser striker, XrEraser target, BoardFrame board, float dt, BouncePadController bounce, out EraserHit hit)
         {
             hit = default;
             var toTarget = target.FootprintOn(board).Centre - striker.FootprintOn(board).Centre;
@@ -291,9 +311,20 @@ namespace KeshipinXr
                     continue;
                 }
 
-                var closing = Resolve(contact, from, to, ref striking, ref struck);
+                var restitution = bounce != null ? bounce.RestitutionAt(contact.Point) : Restitution;
+                var closing = Resolve(contact, from, to, ref striking, ref struck, restitution);
                 if (closing > 0f)
                 {
+                    if (striker.Heavy)
+                    {
+                        striking.Velocity *= MagicCard.HeavySpeed;
+                    }
+
+                    if (target.Heavy)
+                    {
+                        struck.Velocity *= MagicCard.HeavySpeed;
+                    }
+
                     striker.SetMotion(striking, board);
                     target.SetMotion(struck, board);
                 }

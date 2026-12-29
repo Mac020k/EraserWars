@@ -75,6 +75,11 @@ namespace KeshipinXr
         /// </summary>
         public static CpuShotPlan Choose(Footprint cpu, Footprint player, IReadOnlyList<Footprint> obstacles, IceFieldController ice)
         {
+            return Choose(cpu, player, obstacles, ice, null, false, false);
+        }
+
+        public static CpuShotPlan Choose(Footprint cpu, Footprint player, IReadOnlyList<Footprint> obstacles, IceFieldController ice, BouncePadController bounce, bool cpuHeavy, bool playerHeavy)
+        {
             var straight = (player.Centre - cpu.Centre).normalized;
             CpuShotPlan? knockOff = null;
             CpuShotPlan? push = null;
@@ -90,8 +95,17 @@ namespace KeshipinXr
 
                 var direction = Turn(straight, turn * Mathf.Deg2Rad);
                 var clear = ClearTravel(cpu, obstacles, direction);
-                if (ShotPhysics.TryForecast(cpu, player, direction, Mathf.Min(clear, SweepLimit), out var hit))
+                var previewTravel = ShotPhysics.TravelToContact(cpu, player, direction, Mathf.Min(clear, SweepLimit));
+                var contactGuess = cpu.Centre + direction * (float.IsPositiveInfinity(previewTravel) ? 0f : previewTravel);
+                var restitution = bounce != null ? bounce.RestitutionAt(contactGuess) : ShotPhysics.EraserRestitution;
+                if (ShotPhysics.TryForecast(cpu, player, direction, Mathf.Min(clear, SweepLimit), restitution, cpuHeavy ? MagicCard.HeavySpeed : 1f, playerHeavy ? MagicCard.HeavySpeed : 1f, out var hit))
                 {
+                    restitution = bounce != null ? bounce.RestitutionAt(hit.Contact) : ShotPhysics.EraserRestitution;
+                    if (!Mathf.Approximately(restitution, bounce != null ? bounce.RestitutionAt(contactGuess) : ShotPhysics.EraserRestitution))
+                    {
+                        ShotPhysics.TryForecast(cpu, player, direction, Mathf.Min(clear, SweepLimit), restitution, cpuHeavy ? MagicCard.HeavySpeed : 1f, playerHeavy ? MagicCard.HeavySpeed : 1f, out hit);
+                    }
+
                     var plan = ForHit(cpu, direction, hit, ice);
                     push ??= plan;
                     if (plan.CanKnockOff && (!knockOff.HasValue || plan.MaxDistance < knockOff.Value.MaxDistance))

@@ -13,13 +13,18 @@ namespace KeshipinXr
 
         public void BeginTurn(XrEraser cpu, XrEraser player, IReadOnlyList<DeskObstacleActor> obstacles, IceFieldController ice, BoardFrame board)
         {
+            BeginTurn(cpu, player, obstacles, ice, null, board);
+        }
+
+        public void BeginTurn(XrEraser cpu, XrEraser player, IReadOnlyList<DeskObstacleActor> obstacles, IceFieldController ice, BouncePadController bounce, BoardFrame board)
+        {
             var blocks = new List<Footprint>(obstacles.Count);
             for (var i = 0; i < obstacles.Count; i++)
             {
                 blocks.Add(obstacles[i].FootprintOn(board));
             }
 
-            var plan = CpuShotPlan.Choose(cpu.FootprintOn(board), player.FootprintOn(board), blocks, ice);
+            var plan = CpuShotPlan.Choose(cpu.FootprintOn(board), player.FootprintOn(board), blocks, ice, bounce, cpu.Heavy, player.Heavy);
             var shot = plan.Draw(Random.value, Random.value);
             shot.EraserIndex = cpu.Index;
             Shot = shot;

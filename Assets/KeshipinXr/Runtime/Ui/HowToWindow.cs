@@ -32,7 +32,7 @@ namespace KeshipinXr
             Window.SetTitle(settings.T("遊び方", "How to play"));
             lines[0].text = settings.T("近くの消しゴムは、指で弾く。", "Flick an eraser that is close to you.");
             lines[1].text = settings.T("遠くの消しゴムは、つまんで引いて離す。", "Pinch, pull, and release an eraser that is far away.");
-            lines[2].text = settings.T("自分の番に Ice Field を選び、机を指す。", "On your turn, select Ice Field and point at the desk.");
+            lines[2].text = settings.T("自分の番にカードを 1 枚使える。長押しで説明を読む。", "On your turn, use one card. Hold a card to read it.");
             lines[3].text = settings.T("相手の消しゴムが落ちたら勝ち。", "You win when the opponent's eraser falls off.");
             foreach (var line in lines)
             {

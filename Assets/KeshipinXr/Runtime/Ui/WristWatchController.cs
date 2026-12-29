@@ -9,6 +9,7 @@ namespace KeshipinXr
     public sealed class WristWatchController : MonoBehaviour
     {
         const float CardScale = 0.0006f;
+        const float FanSpacing = 0.068f;
         const float ColumnWidth = 400f;
         const float RowHeight = UiTokens.Hit;
         const float InspectSeconds = 0.45f;
@@ -19,7 +20,28 @@ namespace KeshipinXr
         public WatchUiState State { get; private set; } = WatchUiState.Hidden;
         public CardTurnUse CardUse { get; private set; } = CardTurnUse.Available;
         public CardInspect CardView { get; private set; } = CardInspect.Idle;
-        public bool CardSelected => CardUse == CardTurnUse.Selected;
+        public bool CardSelected => CardUse == CardTurnUse.Selected && selectedKind.HasValue && MagicCard.PlacesOnDesk(selectedKind.Value);
+        public MagicCardKind? SelectedKind => selectedKind;
+        public MagicCardKind? InspectingKind => CardView == CardInspect.Inspecting && pressedCard >= 0 ? cards[pressedCard].Kind : null;
+        public int CardCount => cards.Length;
+
+        public MagicCardKind CardKindAt(int index)
+        {
+            return cards[index].Kind;
+        }
+
+        public bool ConsumeSelfUse(out MagicCardKind kind)
+        {
+            if (!pendingSelfUse.HasValue)
+            {
+                kind = MagicCardKind.IceField;
+                return false;
+            }
+
+            kind = pendingSelfUse.Value;
+            pendingSelfUse = null;
+            return true;
+        }
 
         /// <summary>The pointer belongs to the watch, the card, or an open window this frame.</summary>
         public bool ConsumedPress { get; private set; }
@@ -58,18 +80,21 @@ namespace KeshipinXr
         Camera viewCamera;
         Canvas watchCanvas;
         GameObject watchBody;
-        Canvas cardCanvas;
         WorldButton faceButton;
         WatchFaceMarks marks;
-        IceCardFace card;
+        readonly IceCardFace[] cards = new IceCardFace[MagicCard.Count];
+        readonly Canvas[] cardCanvases = new Canvas[MagicCard.Count];
+        readonly CanvasGroup[] cardGroups = new CanvasGroup[MagicCard.Count];
         WatchWindow settingsWindow;
         HowToWindow howTo;
         BoardStatusWindow board;
-        CanvasGroup cardGroup;
         Text[] groupTitles;
         float cardAppear;
         float cardOpen;
         float? cardPressedAt;
+        int pressedCard = -1;
+        MagicCardKind? selectedKind;
+        MagicCardKind? pendingSelfUse;
         bool slideOnDesktop;
         bool wasTouching;
         bool inMatch;
@@ -167,15 +192,11 @@ namespace KeshipinXr
             {
                 State = WatchUiState.CardPresented;
                 TickCard(desktop);
-                card.Button.Poke(desktop ? WorldCanvasFactory.DesktopPoke(viewCamera, cardCanvas.transform) : finger, press && !shotBusy);
-                touched = card.Button.Hovered;
-                if (desktop)
+                touched = PokeFrontCard(desktop, finger, press && !shotBusy);
+                if (pressedCard >= 0)
                 {
-                    TickCardPress(hands.DesktopHeld, card.Button.Hovered);
-                }
-                else
-                {
-                    TickCardPress(card.Button.Hovered, other.Tracked);
+                    var heldCard = desktop ? hands.DesktopHeld : cards[pressedCard].Button.Hovered;
+                    TickCardPress(heldCard, cards[pressedCard].Button.Hovered);
                 }
             }
             else
@@ -251,14 +272,61 @@ namespace KeshipinXr
             }
         }
 
-        /// <summary>A short press toggles the card when it ends. A press held past InspectSeconds explains the card instead, for as long as it lasts.</summary>
-        void TickCardPress(bool held, bool endsOnCard)
+        /// <summary>Pokes only the card nearest the camera, so an overlapped card does not steal the press.</summary>
+        bool PokeFrontCard(bool desktop, Vector3 finger, bool activate)
         {
-            if (card.Button.ConsumePress())
+            var away = viewCamera.transform.position - viewCamera.transform.forward;
+            var front = -1;
+            var nearest = float.PositiveInfinity;
+            var points = new Vector3[cards.Length];
+            for (var i = 0; i < cards.Length; i++)
             {
+                points[i] = desktop ? WorldCanvasFactory.DesktopPoke(viewCamera, cardCanvases[i].transform) : finger;
+                cards[i].Button.Poke(points[i], false);
+                if (!cards[i].Button.Hovered)
+                {
+                    continue;
+                }
+
+                var distance = (points[i] - viewCamera.transform.position).sqrMagnitude;
+                if (distance < nearest)
+                {
+                    nearest = distance;
+                    front = i;
+                }
+            }
+
+            for (var i = 0; i < cards.Length; i++)
+            {
+                if (i != front)
+                {
+                    cards[i].Button.Poke(away, false);
+                }
+            }
+
+            if (pressedCard >= 0 && pressedCard != front)
+            {
+                cards[pressedCard].Button.Poke(points[pressedCard], false);
+            }
+
+            if (front < 0)
+            {
+                return false;
+            }
+
+            cards[front].Button.Poke(points[front], activate);
+            if (cards[front].Button.ConsumePress())
+            {
+                pressedCard = front;
                 cardPressedAt = Time.unscaledTime;
             }
 
+            return true;
+        }
+
+        /// <summary>A short press toggles the card when it ends. A press held past InspectSeconds explains the card instead, for as long as it lasts.</summary>
+        void TickCardPress(bool held, bool endsOnCard)
+        {
             if (!cardPressedAt.HasValue)
             {
                 return;
@@ -267,7 +335,7 @@ namespace KeshipinXr
             ConsumedPress = true;
             if (held)
             {
-                if (CardView == CardInspect.Idle && card.Button.Hovered && Time.unscaledTime - cardPressedAt.Value >= InspectSeconds)
+                if (CardView == CardInspect.Idle && endsOnCard && Time.unscaledTime - cardPressedAt.Value >= InspectSeconds)
                 {
                     CardView = CardInspect.Inspecting;
                     Clicked = true;
@@ -279,21 +347,49 @@ namespace KeshipinXr
             var tapped = CardView == CardInspect.Idle && endsOnCard;
             cardPressedAt = null;
             CardView = CardInspect.Idle;
-            if (tapped)
+            var index = pressedCard;
+            pressedCard = -1;
+            if (tapped && index >= 0)
             {
-                ToggleCard();
+                ToggleCard(cards[index].Kind);
             }
         }
 
-        void ToggleCard()
+        void ToggleCard(MagicCardKind kind)
         {
             switch (CardUse)
             {
                 case CardTurnUse.Available:
-                    CardUse = CardTurnUse.Selected;
+                    selectedKind = kind;
+                    if (MagicCard.PlacesOnDesk(kind))
+                    {
+                        CardUse = CardTurnUse.Selected;
+                    }
+                    else
+                    {
+                        pendingSelfUse = kind;
+                        CardUse = CardTurnUse.Spent;
+                        selectedKind = null;
+                    }
+
                     break;
                 case CardTurnUse.Selected:
-                    CardUse = CardTurnUse.Available;
+                    if (selectedKind == kind)
+                    {
+                        selectedKind = null;
+                        CardUse = CardTurnUse.Available;
+                    }
+                    else
+                    {
+                        selectedKind = kind;
+                        if (!MagicCard.PlacesOnDesk(kind))
+                        {
+                            pendingSelfUse = kind;
+                            CardUse = CardTurnUse.Spent;
+                            selectedKind = null;
+                        }
+                    }
+
                     break;
                 case CardTurnUse.Spent:
                     return;
@@ -302,20 +398,37 @@ namespace KeshipinXr
             }
 
             Clicked = true;
-            card.Refresh(CardUse, settings);
+            RefreshCards();
         }
 
         public void SpendCard()
         {
             CardUse = CardTurnUse.Spent;
-            card.Refresh(CardUse, settings);
+            selectedKind = null;
+            RefreshCards();
         }
 
         /// <summary>Makes the card usable again at the start of a player turn.</summary>
         public void ReadyCard()
         {
             CardUse = CardTurnUse.Available;
-            card.Refresh(CardUse, settings);
+            selectedKind = null;
+            pendingSelfUse = null;
+            RefreshCards();
+        }
+
+        void RefreshCards()
+        {
+            for (var i = 0; i < cards.Length; i++)
+            {
+                var use = CardUse;
+                if (CardUse == CardTurnUse.Selected && selectedKind != cards[i].Kind)
+                {
+                    use = CardTurnUse.Available;
+                }
+
+                cards[i].Refresh(use, settings);
+            }
         }
 
         public static bool ProbePress;
@@ -332,9 +445,12 @@ namespace KeshipinXr
                 return faceButton;
             }
 
-            if (id == card.Button.Id)
+            for (var i = 0; i < cards.Length; i++)
             {
-                return card.Button;
+                if (cards[i] != null && id == cards[i].Button.Id)
+                {
+                    return cards[i].Button;
+                }
             }
 
             return settingsWindow.Find(id) ?? howTo.Window.Find(id) ?? board.Window.Find(id);
@@ -383,39 +499,52 @@ namespace KeshipinXr
 
         void TickCard(bool desktop)
         {
-            cardCanvas.gameObject.SetActive(true);
             cardAppear = Mathf.MoveTowards(cardAppear, 1f, Time.unscaledDeltaTime * 4f);
             var ease = 1f - Mathf.Pow(1f - cardAppear, 3f);
             var target = CardView == CardInspect.Inspecting ? 1f : 0f;
             cardOpen = settings.ReduceEffects ? target : Mathf.MoveTowards(cardOpen, target, Time.unscaledDeltaTime / 0.18f);
             var open = 1f - Mathf.Pow(1f - cardOpen, 3f);
-            var scale = CardScale * Mathf.Lerp(1f, InspectScale, open);
-            card.SetInspect(open);
             var head = viewCamera.transform;
             var inward = settings.WatchOnLeft ? 1f : -1f;
             var rest = desktop
-                ? transform.position + head.up * 0.13f
+                ? transform.position + head.up * 0.13f + head.right * 0.08f
                 : transform.position + head.up * 0.11f + head.right * 0.06f * inward;
-            var position = settings.ReduceEffects ? rest : Vector3.Lerp(transform.position, rest, ease);
-            if (CardSelected && !settings.ReduceEffects)
+            var origin = settings.ReduceEffects ? rest : Vector3.Lerp(transform.position, rest, ease);
+            var facing = Quaternion.LookRotation(origin - head.position, head.up);
+            for (var i = 0; i < cards.Length; i++)
             {
-                position += (head.position - position).normalized * 0.02f;
-            }
+                cardCanvases[i].gameObject.SetActive(true);
+                var inspecting = CardView == CardInspect.Inspecting && pressedCard == i;
+                var scale = CardScale * Mathf.Lerp(1f, inspecting ? InspectScale : 1f, inspecting ? open : 0f);
+                cards[i].SetInspect(inspecting ? open : 0f);
+                var slot = i - 1.5f;
+                var tilt = slot * 14f;
+                var position = origin + facing * Vector3.right * (slot * FanSpacing) + facing * Vector3.up * (0.012f - Mathf.Abs(slot) * 0.01f);
+                if (selectedKind == cards[i].Kind && !settings.ReduceEffects)
+                {
+                    position += (head.position - position).normalized * 0.02f;
+                }
 
-            // The bottom edge stays put, so the enlarged card never covers the watch or leaves the finger.
-            position += head.up * (IceCardFace.Size.y * (scale - CardScale) * 0.5f);
-            cardCanvas.transform.SetPositionAndRotation(position, Quaternion.LookRotation(position - head.position, head.up));
-            if (settings.ReduceEffects)
-            {
-                cardCanvas.transform.localScale = Vector3.one * scale;
-                cardGroup.alpha = cardAppear;
-                card.Button.Glass.SetLens(1f);
-            }
-            else
-            {
-                cardCanvas.transform.localScale = Vector3.one * scale * Mathf.Lerp(0.6f, 1f, ease);
-                cardGroup.alpha = Mathf.Min(1f, cardAppear * 2f);
-                card.Button.Glass.SetLens(Mathf.Lerp(2.5f, 1f, ease));
+                if (inspecting)
+                {
+                    var readable = head.position + head.forward * 0.38f + head.right * -0.06f + head.up * 0.02f;
+                    position = Vector3.Lerp(position, readable, inspecting ? open : 0f);
+                }
+
+                position += head.up * (IceCardFace.Size.y * (scale - CardScale) * 0.5f);
+                cardCanvases[i].transform.SetPositionAndRotation(position, facing * Quaternion.Euler(0f, 0f, inspecting ? 0f : -tilt));
+                var shown = settings.ReduceEffects ? scale : scale * Mathf.Lerp(0.6f, 1f, ease);
+                cardCanvases[i].transform.localScale = Vector3.one * shown;
+                var alpha = settings.ReduceEffects ? cardAppear : Mathf.Min(1f, cardAppear * 2f);
+                if (CardView == CardInspect.Inspecting && !inspecting)
+                {
+                    alpha *= 0.22f;
+                }
+
+                cardGroups[i].alpha = alpha;
+                cardCanvases[i].overrideSorting = true;
+                cardCanvases[i].sortingOrder = inspecting ? 30 : i;
+                cards[i].Button.Glass.SetLens(settings.ReduceEffects ? 1f : Mathf.Lerp(2.5f, 1f, ease));
             }
         }
 
@@ -424,8 +553,15 @@ namespace KeshipinXr
             cardAppear = 0f;
             cardOpen = 0f;
             cardPressedAt = null;
+            pressedCard = -1;
             CardView = CardInspect.Idle;
-            cardCanvas.gameObject.SetActive(false);
+            for (var i = 0; i < cardCanvases.Length; i++)
+            {
+                if (cardCanvases[i] != null)
+                {
+                    cardCanvases[i].gameObject.SetActive(false);
+                }
+            }
         }
 
         public void RefreshLabels()
@@ -462,7 +598,7 @@ namespace KeshipinXr
             Find("home").SetReduceMotion(settings.ReduceEffects);
             LayoutFooter();
 
-            card.Refresh(CardUse, settings);
+            RefreshCards();
             faceButton.ApplyTextScale();
             foreach (var button in settingsWindow.Buttons)
             {
@@ -555,11 +691,15 @@ namespace KeshipinXr
 
         void BuildCard()
         {
-            cardCanvas = WorldCanvasFactory.Create("IceCard", transform, IceCardFace.Size, 1);
-            cardCanvas.transform.localScale = Vector3.one * CardScale;
-            cardGroup = cardCanvas.GetComponent<CanvasGroup>();
-            card = IceCardFace.Create(cardCanvas.transform, "card");
-            cardCanvas.gameObject.SetActive(false);
+            for (var i = 0; i < MagicCard.Order.Length; i++)
+            {
+                var kind = MagicCard.Order[i];
+                cardCanvases[i] = WorldCanvasFactory.Create(MagicCard.Title(kind), transform, IceCardFace.Size, 1);
+                cardCanvases[i].transform.localScale = Vector3.one * CardScale;
+                cardGroups[i] = cardCanvases[i].GetComponent<CanvasGroup>();
+                cards[i] = IceCardFace.Create(cardCanvases[i].transform, MagicCard.Id(kind), kind);
+                cardCanvases[i].gameObject.SetActive(false);
+            }
         }
 
         void BuildSettings()

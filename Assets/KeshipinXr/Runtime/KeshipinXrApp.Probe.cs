@@ -199,7 +199,7 @@ namespace KeshipinXr
             WristWatchController.ProbePress = true;
             hands.Probe.Held = true;
             yield return new WaitForSecondsRealtime(0.8f);
-            Check("a long press explains the card", watch.CardView == CardInspect.Inspecting && watch.CardUse == CardTurnUse.Available);
+            Check("a long press explains the card", watch.CardView == CardInspect.Inspecting && watch.InspectingKind == MagicCardKind.IceField && watch.CardUse == CardTurnUse.Available);
             Capture("06a-card-inspect");
             hands.Probe.Held = false;
             yield return Settle();
@@ -283,6 +283,7 @@ namespace KeshipinXr
 
             BeginPlayer();
             Check("the next player turn readies the card", watch.CardUse == CardTurnUse.Available);
+            yield return VerifyFourCards();
             PlaceErasers();
             yield return Press(watch.Find("face"));
             Check("quit is offered in a match", watch.State == WatchUiState.SettingsOpen && watch.Find("quit").gameObject.activeSelf);
@@ -394,6 +395,153 @@ namespace KeshipinXr
         int Primaries()
         {
             return menuButtons.Count(b => b.gameObject.activeSelf && b.Role == UiButtonRole.Primary);
+        }
+
+        IEnumerator VerifyFourCards()
+        {
+            turnTimer = 120f;
+            yield return Settle();
+            Check("the hand has four cards", watch.CardCount == 4
+                && watch.CardKindAt(0) == MagicCardKind.IceField
+                && watch.CardKindAt(1) == MagicCardKind.BouncePad
+                && watch.CardKindAt(2) == MagicCardKind.BigEraser
+                && watch.CardKindAt(3) == MagicCardKind.SecondWind);
+            Check("the four card buttons exist", watch.Find("card") != null && watch.Find("bounce") != null && watch.Find("grow") != null && watch.Find("wind") != null);
+            Capture("06d-hand");
+
+            yield return Press(watch.Find("bounce"));
+            Check("bounce selection waits for a target", watch.CardSelected && phase == MatchPhase.CardTargeting && bounce.Pads.Count == 0);
+            hands.Probe.Point = boardLock.Frame.ToWorld(new Vector3(0.04f, 0f, 0.02f));
+            WristWatchController.ProbePress = true;
+            yield return Settle();
+            Check("bounce pad placed", bounce.Pads.Count == 1 && watch.CardUse == CardTurnUse.Spent);
+            yield return OpenBoardForCards();
+            Check("the board status shows the bounce pad: " + BoardText(), watch.BoardValue(3).StartsWith("1 か所、あと "));
+            yield return Press(watch.Find("boardClose"));
+            yield return Press(watch.Find("grow"));
+            Check("a second card cannot be used this turn", !grown && watch.CardUse == CardTurnUse.Spent);
+
+            var plain = 0f;
+            var boosted = 0f;
+            yield return HitTravel(false, value => plain = value);
+            yield return HitTravel(true, value => boosted = value);
+            Check("a hit on the bounce pad travels farther " + plain.ToString("F3") + " vs " + boosted.ToString("F3"), boosted > plain + 0.01f && !erasers[0].Fallen && !erasers[1].Fallen);
+
+            BeginPlayer();
+            turnTimer = 120f;
+            yield return Press(watch.Find("grow"));
+            yield return null;
+            var grownFoot = erasers[0].FootprintOn(boardLock.Frame);
+            Check("big eraser grows the footprint", grown && Mathf.Abs(grownFoot.HalfSize.x - XrEraser.Length * MagicCard.GrowScale * 0.5f) < 0.0001f && Mathf.Abs(grownFoot.HalfSize.y - XrEraser.Width * MagicCard.GrowScale * 0.5f) < 0.0001f);
+            Check("big eraser grows the look", Mathf.Abs(erasers[0].SizeScale - MagicCard.GrowScale) < 0.0001f);
+            Check("the grow mark is on", erasers[0].transform.Find("GrowRing") != null && erasers[0].transform.Find("GrowRing").GetComponent<LineRenderer>().enabled);
+            Capture("06e-grow");
+            BeginPlayer();
+            yield return null;
+            Check("big eraser ends when the next player turn starts", !grown && Mathf.Abs(erasers[0].SizeScale - 1f) < 0.0001f && !erasers[0].transform.Find("GrowRing").GetComponent<LineRenderer>().enabled);
+
+            turnTimer = 120f;
+            yield return Press(watch.Find("wind"));
+            Check("second wind rests and shows on the HUD: " + hudText.text, resting && phase == MatchPhase.PlayerTurn && hudText.text.Contains("ひとやすみ"));
+            Check("the heavy mark is on", erasers[0].transform.Find("HeavyRing") != null && erasers[0].transform.Find("HeavyRing").GetComponent<LineRenderer>().enabled);
+            var restLimit = Time.time + 2f;
+            while (phase != MatchPhase.CpuTurn && Time.time < restLimit)
+            {
+                yield return null;
+            }
+
+            Check("second wind goes to the CPU turn", phase == MatchPhase.CpuTurn && heavy);
+            var light = 0f;
+            var weighed = 0f;
+            yield return ReceiveTravel(false, value => light = value);
+            yield return ReceiveTravel(true, value => weighed = value);
+            Check("a heavy eraser slides less after the same hit " + weighed.ToString("F3") + " vs " + light.ToString("F3"), weighed < light * 0.75f);
+            erasers[0].SetHeavy(false);
+            cpu.Cancel();
+            PlaceErasers();
+            BeginPlayer();
+            turnTimer = 120f;
+            yield return null;
+            Check("the next turn starts the first weak shot: " + hudText.text, weakShot && shotsLeft == 2 && hudText.text.Contains("1 / 2"));
+            Check("the weak mark is on", erasers[0].transform.Find("ShotPip0").gameObject.activeSelf && erasers[0].transform.Find("ShotPip1").gameObject.activeSelf);
+            hands.Probe.Point = erasers[0].transform.position + boardLock.Frame.Forward * 0.03f;
+            hands.Probe.Held = true;
+            yield return null;
+            hands.Probe.Point -= boardLock.Frame.Forward * 0.12f;
+            yield return Settle();
+            Check("weak shots use 70 percent power", pinch.Busy && Mathf.Abs(pinch.Power01 - 0.7f * settings.ShotStrength) < 0.02f);
+            pinch.Cancel(audio);
+            hands.Probe.Held = false;
+            yield return Settle();
+            PlaceErasers();
+            Fire(new ShotCommand { LocalDirection = Vector3.right, Power01 = 0.2f, Kind = ShotKind.Flick, EraserIndex = 0 });
+            var limit = Time.time + 6f;
+            while (phase == MatchPhase.Simulating && Time.time < limit)
+            {
+                yield return null;
+            }
+
+            Check("the first weak shot stays on the player turn", phase == MatchPhase.PlayerTurn && shotsLeft == 1 && hudText.text.Contains("2 / 2"));
+            Check("one shot pip remains", erasers[0].transform.Find("ShotPip0").gameObject.activeSelf && !erasers[0].transform.Find("ShotPip1").gameObject.activeSelf);
+
+            ClearMatchEffects();
+            bounce.Clear();
+            PlaceErasers();
+            phase = MatchPhase.PlayerTurn;
+            watch.ReadyCard();
+            turnTimer = 120f;
+        }
+
+        IEnumerator OpenBoardForCards()
+        {
+            yield return HoldFace(WatchSlide.CommitMetres + 0.001f);
+            yield return Release();
+        }
+
+        IEnumerator HitTravel(bool onPad, System.Action<float> done)
+        {
+            var toCpu = (CpuStart - PlayerStart).normalized;
+            PlaceClose(toCpu);
+            bounce.Clear();
+            if (onPad)
+            {
+                bounce.AddPad(boardLock.Frame.ToLocal(erasers[1].Body.position));
+            }
+
+            var before = boardLock.Frame.ToLocal(erasers[1].Body.position);
+            erasers[0].Launch(new ShotCommand { LocalDirection = toCpu, Power01 = 0.36f }, boardLock.Frame);
+            yield return WaitSettled();
+            var after = boardLock.Frame.ToLocal(erasers[1].Body.position);
+            done(Vector2.Distance(new Vector2(before.x, before.z), new Vector2(after.x, after.z)));
+        }
+
+        IEnumerator ReceiveTravel(bool weighed, System.Action<float> done)
+        {
+            var toCpu = (CpuStart - PlayerStart).normalized;
+            PlaceClose(toCpu);
+            erasers[0].SetHeavy(weighed);
+            var before = boardLock.Frame.ToLocal(erasers[0].Body.position);
+            erasers[1].Launch(new ShotCommand { LocalDirection = -toCpu, Power01 = 0.36f }, boardLock.Frame);
+            yield return WaitSettled();
+            var after = boardLock.Frame.ToLocal(erasers[0].Body.position);
+            done(Vector2.Distance(new Vector2(before.x, before.z), new Vector2(after.x, after.z)));
+        }
+
+        void PlaceClose(Vector3 toCpu)
+        {
+            PlaceErasers();
+            PoseEraser(1, PlayerStart + toCpu * 0.10f, StartYaw);
+            Physics.SyncTransforms();
+        }
+
+        IEnumerator WaitSettled()
+        {
+            var limit = Time.time + 2.5f;
+            yield return new WaitForSeconds(0.2f);
+            while (Time.time < limit && (!erasers[0].Resting(boardLock.Frame) || !erasers[1].Resting(boardLock.Frame)))
+            {
+                yield return null;
+            }
         }
 
         void PointAt(WorldButton button)

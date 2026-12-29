@@ -7,8 +7,8 @@ namespace KeshipinXr
     public sealed class BoardStatusWindow
     {
         const float Width = 600f;
-        const int BoardRows = 3;
-        const int MatchRows = 2;
+        const int BoardRows = 4;
+        const int MatchRows = 3;
 
         public readonly WatchWindow Window;
 
@@ -43,30 +43,32 @@ namespace KeshipinXr
             Window.SetTitle(settings.T("盤面", "Board"));
             SetRow(0, settings.T("机の上の盤面", "Board on the desk"), glance.BoardPlaced ? settings.T("置いてある", "Placed") : settings.T("まだ置いていない", "Not placed yet"));
             SetRow(1, settings.T("障害物", "Obstacles"), glance.Obstacles + settings.T(" 個", ""));
-            SetRow(2, settings.T("氷", "Ice"), IceText(glance, settings));
+            SetRow(2, settings.T("氷", "Ice"), PatchText(glance.IcePatches, glance.IceRemaining, settings));
+            SetRow(3, settings.T("ゴム面", "Bounce pad"), PatchText(glance.BouncePads, glance.BounceRemaining, settings));
             if (glance.Turn is WatchTurnGlance turn)
             {
-                SetRow(3, settings.T("今の番", "Turn"), turn.Side == 0 ? settings.T("あなた", "You") : "CPU");
-                SetRow(4, settings.T("残り時間", "Time left"), turn.SecondsLeft is float left ? settings.Seconds(left) : settings.T("止まるまで待つ", "Wait for it to stop"));
+                SetRow(4, settings.T("今の番", "Turn"), turn.Side == 0 ? settings.T("あなた", "You") : "CPU");
+                SetRow(5, settings.T("残り時間", "Time left"), turn.SecondsLeft is float left ? settings.Seconds(left) : settings.T("止まるまで待つ", "Wait for it to stop"));
+                SetRow(6, settings.T("効果", "Effects"), string.IsNullOrEmpty(glance.Effects) ? settings.T("なし", "None") : glance.Effects);
             }
 
             Layout(glance.Turn.HasValue ? BoardRows + MatchRows : BoardRows);
         }
 
-        static string IceText(WatchBoardGlance glance, XrSettings settings)
+        static string PatchText(int count, float[] remaining, XrSettings settings)
         {
-            if (glance.IcePatches == 0)
+            if (count == 0)
             {
                 return settings.T("なし", "None");
             }
 
-            var times = settings.Seconds(glance.IceRemaining[0]);
-            for (var i = 1; i < glance.IceRemaining.Length; i++)
+            var times = settings.Seconds(remaining[0]);
+            for (var i = 1; i < remaining.Length; i++)
             {
-                times += settings.T("、", ", ") + settings.Seconds(glance.IceRemaining[i]);
+                times += settings.T("、", ", ") + settings.Seconds(remaining[i]);
             }
 
-            return settings.T(glance.IcePatches + " か所、あと " + times, glance.IcePatches + " (" + times + " left)");
+            return settings.T(count + " か所、あと " + times, count + " (" + times + " left)");
         }
 
         void SetRow(int row, string label, string value)
