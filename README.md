@@ -58,7 +58,7 @@ Assets/
     Runtime/     Match, board, hands, CPU, glass UI, audio
     Editor/      Package install, OpenXR setup, APK build, play probe
     Scenes/      KeshipinXr.unity and FlickMeter.unity
-    Resources/   Models, shaders, fonts, and sounds loaded by name
+    Resources/   Models, shaders, fonts, icons, and sounds loaded by name
     Simulation/  XR Simulation environment prefab
   XR/            XR Management, OpenXR, and simulation settings
   Plugins/Android/
@@ -94,6 +94,11 @@ Your shot strength setting does not affect the CPU.
 
 Coral marks your turn and light blue marks the CPU's turn. `Runtime/Core/TurnStyle.cs` holds both colors.
 
+The Ice Field card above the watch freezes a 12 x 10 cm patch of the desk for 18 seconds.
+Tap the card to select it, move the preview over the board, and press to place the ice.
+The card works once per player turn, then stays dimmed until your next turn.
+Hold the card for about half a second to enlarge it and read what it does.
+
 ## Visuals and UI
 
 The board models in `Assets/KeshipinXr/Resources/KeshipinXr/Models/` are exported from the geometry in the proposal's concept renders.
@@ -106,15 +111,33 @@ blender -b -P tools/export_game_meshes.py -- Assets/KeshipinXr/Resources/Keshipi
 `BoardSurface.shader` draws the models without scene lights, including the cyan hologram obstacles and cracked ice.
 The ruler and cup use the same hologram style as the book and pencil case.
 The default view keeps the real desk visible and draws obstacles as holograms.
-Settings can switch to a wood-textured desk with solid tabletop objects, or to a full VR room.
+Settings can switch to a wood-textured desk with solid tabletop objects, or to a full VR classroom.
+The wooden top is a rounded rectangle slightly larger than the 60 x 40 cm battle area, so the board stays on the desk.
+Full VR adds four legs, a tray, and a classroom with a chalkboard, windows, curtains, and nearby desks.
+The classroom textures are copies of the PC project's `Tex_DeskGrain`, `Tex_Linoleum`, `Tex_WallPlaster`, `Tex_Cork`, `Tex_Schoolyard`, and `Tex_YardGround`.
+`Runtime/Board/ObstacleLook.cs` paints the book cover, denim pencil case, ruler scale, and ceramic cup at runtime, and `BoardSurface.shader` maps each painting by box side.
 
 Menus, settings, the watch, the Ice Field card, and the turn HUD share the widgets in `Runtime/Ui/`.
 `UiGlass.shader` draws squircle, capsule, and circle glass surfaces.
-Windows appear in front of the head and follow it until the pin button in the top-right corner locks them in place.
+Windows appear in front of the head and follow it while the lock in the top-right corner is open.
+Press the lock to close it. It turns red, and the window stays in the room.
 Each screen highlights at most one primary action.
-The start screen and the watch settings can close the app or return to the OS home screen.
+The house in the top-left corner of the start screen and the settings leaves the app for the OS home screen.
+The X to the right of the lock closes settings, how to play, and the board status.
+
+The watch opens its windows when a press ends.
+A tap opens settings, a slide of 2 cm to the left opens how to play, and a slide of 2 cm to the right opens the board status.
+While you press, the large white icon on the watch face is the window that opens on release. Slide back toward the start to return to settings.
+How to play explains the game in four lines. The board status lists whether the board is placed, the obstacle count, each ice patch and its remaining seconds, and, during a match, the turn and the time left.
+`Runtime/Core/WatchSlide.cs` holds the slide distances, and `Runtime/Ui/WatchFaceMarks.cs` draws the book and board icons from glass shapes, without SVG files.
+
 Text uses Zen Kaku Gothic New, whose license is in `Resources/KeshipinXr/Fonts/OFL.txt`.
-Volume rows show a percent. Text size is a setting.
+Volume rows step from 0% to 100% by 20%, then return to 0%. Shot power starts at 20%. Text size is a setting.
+
+The icons are original drawings in `Resources/KeshipinXr/Icons/*.svg`.
+Unity does not expose SVG text at runtime, so `Runtime/Ui/UiGlyphs.cs` repeats each path and rasterizes it to a texture.
+When you change an icon, change both files. `RunVerification` fails if they differ.
+
 Before the match starts, a placed obstacle can be moved, rotated, changed to another type, or deleted.
 
 ## Verify in the Editor

@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using UnityEngine;
@@ -46,20 +47,23 @@ namespace KeshipinXr
             var tip = verts.OrderByDescending(v => Mathf.Abs(v.z)).First();
             Check("CPU arrow tip points forward z=" + tip.z.ToString("F3"), tip.z > 0f && Mathf.Abs(tip.x) < 0.001f);
 
+            Check("icons match their SVG sources", Enum.GetValues(typeof(UiGlyph)).Cast<UiGlyph>().All(MatchesSvg));
+
             yield return Settle();
             var menuPose = menuCanvas.transform.position;
             viewCamera.transform.position += Vector3.right * 0.05f;
             yield return null;
             Check("menu follows the head until it is pinned", Vector3.Distance(menuCanvas.transform.position, menuPose) > 0.02f);
-            yield return Press(menuPin);
+            yield return Press(menuPin.Button);
             menuPose = menuCanvas.transform.position;
             viewCamera.transform.position += Vector3.right * 0.05f;
             yield return null;
-            Check("pinned menu stays in space", menuCanvas.transform.position == menuPose);
+            Check("pinned menu stays in space", menuPin.Visual == PinVisual.Pinned && menuCanvas.transform.position == menuPose);
+            Capture("00-menu-pinned");
             viewCamera.transform.position -= Vector3.right * 0.1f;
-            yield return Press(menuPin);
+            yield return Press(menuPin.Button);
             Check("one primary action", Primaries() == 1);
-            Check("start screen can close the app and return home", menuButtons[3].gameObject.activeSelf && menuButtons[4].gameObject.activeSelf);
+            Check("start screen has one house button opposite the lock", menuHome.gameObject.activeSelf && !menuButtons[3].gameObject.activeSelf && !menuButtons[4].gameObject.activeSelf && Opposite(menuHome, menuPin.Button));
             Check("watch face is circular", watch.Find("face").Glass.Shape == UiShape.Circle);
             Check("watch has a strap", watch.transform.Find("WatchBody") != null && HasNamedChild(watch.transform, "StrapA0"));
             Check("watch face shows a settings gear", watch.Find("face").transform.Find("GearMark") != null);
@@ -73,22 +77,35 @@ namespace KeshipinXr
             Capture("03-credits");
             yield return Press(menuButtons[0]);
 
+            yield return Press(menuButtons[1]);
+            Check("the menu opens settings", watch.State == WatchUiState.SettingsOpen && !menuCanvas.gameObject.activeSelf);
+            yield return Press(watch.Find("close"));
+
+            yield return VerifyFaceSlides();
+            yield return VerifyHowTo();
+            yield return VerifyWatchFinger(true);
+            yield return VerifyWatchFinger(false);
+
             yield return Press(watch.Find("face"));
             Check("watch face opens settings", watch.State == WatchUiState.SettingsOpen && !menuCanvas.gameObject.activeSelf);
-            Check("settings open in follow mode", !watch.SettingsPinned);
-            var settingsPose = watch.SettingsRoot.position;
+            Check("settings open in follow mode", !watch.OpenWindow.Pinned);
+            Check("quit is hidden outside a match", !watch.Find("quit").gameObject.activeSelf);
+            var settingsPose = watch.OpenWindow.Root.position;
             viewCamera.transform.position += Vector3.right * 0.05f;
             yield return null;
-            Check("settings follow the head until pinned", Vector3.Distance(watch.SettingsRoot.position, settingsPose) > 0.02f);
+            Check("settings follow the head until pinned", Vector3.Distance(watch.OpenWindow.Root.position, settingsPose) > 0.02f);
             yield return Press(watch.Find("pin"));
-            settingsPose = watch.SettingsRoot.position;
+            settingsPose = watch.OpenWindow.Root.position;
             viewCamera.transform.position += Vector3.right * 0.05f;
             yield return null;
-            Check("pinned settings stay in space", watch.SettingsPinned && watch.SettingsRoot.position == settingsPose);
+            Check("pinned settings stay in space", watch.OpenWindow.Pinned && watch.OpenWindow.Root.position == settingsPose);
             viewCamera.transform.position -= Vector3.right * 0.1f;
             yield return Press(watch.Find("master"));
-            Check("one press changes volume once", Mathf.Approximately(settings.MasterVolume, 0.2f));
-            Check("volume is shown as a percent", watch.Find("master").Value == "20%");
+            Check("volume goes from 100% to silence", settings.MasterVolume == 0f);
+            Check("volume is shown as a percent", watch.Find("master").Value == "0%");
+            yield return Press(watch.Find("master"));
+            Check("one press changes volume once", Mathf.Approximately(settings.MasterVolume, 0.2f) && watch.Find("master").Value == "20%");
+            Check("shot power has no 0% step", Mathf.Approximately(NextShotStrength(1f), 0.2f));
             yield return Press(watch.Find("text"));
             Check("text size can change", settings.TextScale > 1.01f);
             yield return Press(watch.Find("view"));
@@ -96,7 +113,9 @@ namespace KeshipinXr
             settings.View = ViewMode.Passthrough;
             settings.TextScale = 1f;
             UiTokens.TextScale = 1f;
-            Check("settings can close the app and return home", watch.Find("exit").gameObject.activeSelf && watch.Find("home").gameObject.activeSelf);
+            var lockSpot = watch.Find("pin").Rect.anchoredPosition;
+            var closeSpot = watch.Find("close").Rect.anchoredPosition;
+            Check("settings have a house, and a close button right of the lock", Opposite(watch.Find("home"), watch.Find("close")) && watch.Find("exit") == null && closeSpot.y == lockSpot.y && Mathf.Approximately(closeSpot.x - lockSpot.x, UiTokens.Hit + UiTokens.Space8));
             yield return Press(watch.Find("fx"));
             yield return Press(watch.Find("flash"));
             Capture("04-settings");
@@ -126,6 +145,7 @@ namespace KeshipinXr
             }
 
             Check("four obstacles placed", obstacles.Count == 4 && phase == MatchPhase.PlaceObstacles);
+            yield return VerifyBoardBeforeMatch();
             var edited = obstacles[0];
             var yaw = edited.transform.rotation;
             hands.Probe.Point = edited.transform.position;
@@ -141,20 +161,64 @@ namespace KeshipinXr
             yield return Press(obstacleEditButtons[2]);
             Check("a selected obstacle can be deleted", obstacles.Count == 3);
 
+            settings.View = ViewMode.DeskTexture;
+            ApplyObstacleLooks();
+            yield return null;
+            var desk = viewStage.Desk;
+            var deskMesh = desk.GetComponent<MeshFilter>().sharedMesh;
+            var top = boardLock.Frame.ToLocal(desk.position).y + deskMesh.bounds.max.y;
+            Check("textured desk covers the board " + deskMesh.bounds.size.ToString("F2"), desk.gameObject.activeSelf && deskMesh.bounds.size.x > BoardFrame.WidthMeters && deskMesh.bounds.size.z > BoardFrame.DepthMeters && Mathf.Abs(top) < 0.0001f);
+            var sharpCorner = new Vector3(RoundedDesk.TopWidth * 0.5f, RoundedDesk.Thickness * 0.5f, RoundedDesk.TopDepth * 0.5f);
+            Check("desk corners are rounded", deskMesh.vertices.Min(vertex => Vector3.Distance(vertex, sharpCorner)) > 0.005f);
+            var boardCorner = boardLock.Frame.ToWorld(new Vector3(BoardFrame.WidthMeters * 0.5f, 0f, BoardFrame.DepthMeters * 0.5f));
+            var deskLocal = desk.InverseTransformPoint(boardCorner);
+            Check("the board corners stay on the rounded desk", Mathf.Abs(deskLocal.x) <= RoundedDesk.TopWidth * 0.5f - RoundedDesk.CornerRadius + 0.001f || Mathf.Abs(deskLocal.z) <= RoundedDesk.TopDepth * 0.5f - RoundedDesk.CornerRadius + 0.001f || new Vector2(Mathf.Abs(deskLocal.x) - (RoundedDesk.TopWidth * 0.5f - RoundedDesk.CornerRadius), Mathf.Abs(deskLocal.z) - (RoundedDesk.TopDepth * 0.5f - RoundedDesk.CornerRadius)).magnitude <= RoundedDesk.CornerRadius + 0.001f);
+            Check("desk texture hides the classroom and the legs", !viewStage.Classroom.gameObject.activeSelf && !viewStage.Legs.gameObject.activeSelf);
+            Check("solid obstacles are textured", obstacles.All(o => o.GetComponentsInChildren<Renderer>().Any(r => r.enabled && r.sharedMaterial.mainTexture != null)));
+            Capture("05b-desk");
+            settings.View = ViewMode.FullVr;
+            yield return null;
+            Check("full VR shows the classroom and the desk legs", viewStage.Classroom.gameObject.activeSelf && viewStage.Legs.gameObject.activeSelf && viewStage.Classroom.Find("Chalkboard") != null && viewStage.Legs.Find("Leg") != null);
+            Capture("05c-vr");
+            var cameraPose = viewCamera.transform.position;
+            var cameraTurn = viewCamera.transform.rotation;
+            viewCamera.transform.position = boardLock.Frame.ToWorld(new Vector3(0.2f, 0.85f, -1.7f));
+            viewCamera.transform.LookAt(boardLock.Frame.ToWorld(new Vector3(0f, 0.35f, 1.4f)));
+            Capture("05d-classroom");
+            viewCamera.transform.SetPositionAndRotation(cameraPose, cameraTurn);
+            settings.View = ViewMode.Passthrough;
+            ApplyObstacleLooks();
+
             yield return Press(menuButtons[3]);
             Check("match starts after toggling effect settings", screen == AppScreen.Play);
             turnTimer = 120f;
+            yield return Settle();
+            Capture("06-card");
+            yield return VerifyBoardInMatch();
+            PointAt(watch.Find("card"));
+            WristWatchController.ProbePress = true;
+            hands.Probe.Held = true;
+            yield return new WaitForSecondsRealtime(0.8f);
+            Check("a long press explains the card", watch.CardView == CardInspect.Inspecting && watch.CardUse == CardTurnUse.Available);
+            Capture("06a-card-inspect");
+            hands.Probe.Held = false;
+            yield return Settle();
+            Check("letting go closes the explanation without selecting", watch.CardView == CardInspect.Idle && watch.CardUse == CardTurnUse.Available && phase == MatchPhase.PlayerTurn);
             yield return Press(watch.Find("card"));
             Check("card selection waits for a target", watch.CardSelected && phase == MatchPhase.CardTargeting && ice.Patches.Count == 0);
-            yield return Settle();
-            Capture("06-card-selected");
+            yield return VerifyCardWaitsForWindow();
             hands.Probe.Point = boardLock.Frame.ToWorld(new Vector3(-0.02f, 0f, 0.01f));
+            yield return null;
+            Capture("06-card-selected");
             WristWatchController.ProbePress = true;
             yield return Settle();
             Check("ice placed", ice.Patches.Count == 1 && phase == MatchPhase.PlayerTurn);
+            yield return VerifyBoardIce();
             viewCamera.backgroundColor = new Color(0.55f, 0.40f, 0.26f);
             Capture("06b-ice");
             viewCamera.backgroundColor = Color.black;
+            yield return Press(watch.Find("card"));
+            Check("the card is spent for the rest of the turn", watch.CardUse == CardTurnUse.Spent && phase == MatchPhase.PlayerTurn);
             ice.Clear();
 
             hands.Probe.Point = erasers[0].transform.position + boardLock.Frame.Forward * 0.03f;
@@ -207,6 +271,7 @@ namespace KeshipinXr
             Check("the CPU turn follows the hit", phase == MatchPhase.CpuTurn);
             yield return null;
             Capture("10-cpu");
+            yield return VerifyBoardOnCpuTurn();
 
             yield return VerifyFeedback();
 
@@ -217,6 +282,7 @@ namespace KeshipinXr
             }
 
             BeginPlayer();
+            Check("the next player turn readies the card", watch.CardUse == CardTurnUse.Available);
             PlaceErasers();
             yield return Press(watch.Find("face"));
             Check("quit is offered in a match", watch.State == WatchUiState.SettingsOpen && watch.Find("quit").gameObject.activeSelf);
@@ -296,6 +362,21 @@ namespace KeshipinXr
             Destroy(target.gameObject);
         }
 
+        static bool MatchesSvg(UiGlyph glyph)
+        {
+            var drawing = UiGlyphs.Drawing(glyph);
+            var svg = File.ReadAllText(Application.dataPath + "/KeshipinXr/Resources/KeshipinXr/Icons/" + drawing.File + ".svg");
+            var stroke = drawing.Stroke > 0f ? "stroke-width=\"" + drawing.Stroke.ToString(CultureInfo.InvariantCulture) + "\"" : "fill-rule=\"evenodd\"";
+            return svg.Contains(" d=\"" + drawing.Path + "\"") && svg.Contains(stroke);
+        }
+
+        static bool Opposite(WorldButton left, WorldButton right)
+        {
+            var a = left.Rect.anchoredPosition;
+            var b = right.Rect.anchoredPosition;
+            return left.gameObject.activeSelf && right.gameObject.activeSelf && a.x < 0f && Mathf.Approximately(a.x, -b.x) && a.y == b.y;
+        }
+
         static bool HasNamedChild(Transform root, string name)
         {
             var children = root.GetComponentsInChildren<Transform>(true);
@@ -315,11 +396,30 @@ namespace KeshipinXr
             return menuButtons.Count(b => b.gameObject.activeSelf && b.Role == UiButtonRole.Primary);
         }
 
-        IEnumerator Press(WorldButton button)
+        void PointAt(WorldButton button)
         {
             WorldCanvasFactory.ProbePointer = viewCamera.WorldToScreenPoint(button.transform.position);
+        }
+
+        IEnumerator Press(WorldButton button)
+        {
+            PointAt(button);
+            yield return Hold();
+            yield return Release();
+        }
+
+        IEnumerator Hold()
+        {
             WristWatchController.ProbePress = true;
+            hands.Probe.Held = true;
             yield return null;
+            yield return null;
+        }
+
+        /// <summary>Lets go while the pointer is still on its target, as a real click does, and only then moves it away.</summary>
+        IEnumerator Release()
+        {
+            hands.Probe.Held = false;
             yield return null;
             WorldCanvasFactory.ProbePointer = new Vector2(-5000f, -5000f);
             yield return Settle();

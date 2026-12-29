@@ -4,19 +4,7 @@ namespace KeshipinXr
 {
     public static class AppExit
     {
-        public static void Quit()
-        {
-#if UNITY_ANDROID && !UNITY_EDITOR
-            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
-            using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
-            {
-                activity.Call<bool>("moveTaskToBack", true);
-            }
-#else
-            Application.Quit();
-#endif
-        }
-
+        /// <summary>The one way out of the app: the OS home screen on Android, and quitting elsewhere.</summary>
         public static void GoHome()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR

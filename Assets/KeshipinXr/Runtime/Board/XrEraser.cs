@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace KeshipinXr
@@ -359,9 +360,8 @@ namespace KeshipinXr
             var bodyMaterial = CreateGhost(body);
             foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
             {
-                var wire = renderer.gameObject.name.StartsWith("Wire") || renderer.gameObject.name.StartsWith("Tick")
-                    || (renderer.transform.parent != null && renderer.transform.parent.name == "Wire");
-                renderer.sharedMaterial = wire ? wireMaterial : bodyMaterial;
+                renderer.enabled = true;
+                renderer.sharedMaterial = IsWire(renderer) || IsTick(renderer) ? wireMaterial : bodyMaterial;
             }
         }
 
@@ -377,33 +377,68 @@ namespace KeshipinXr
             }
         }
 
+        /// <summary>Gives a model or a fallback primitive the look of the real object. The hologram's wire cage is hidden.</summary>
         public static void PaintSolidObstacle(GameObject model, ObstacleKind kind)
         {
-            var body = CreateLit(SolidColor(kind));
-            var edge = CreateLit(new Color(0.28f, 0.22f, 0.16f));
+            var ink = CreateLit(new Color(0.16f, 0.12f, 0.09f));
+            var parts = new List<Renderer>();
             foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
             {
-                var wire = renderer.gameObject.name.StartsWith("Wire") || renderer.gameObject.name.StartsWith("Tick")
-                    || (renderer.transform.parent != null && renderer.transform.parent.name == "Wire");
-                renderer.sharedMaterial = wire ? edge : body;
+                if (IsWire(renderer))
+                {
+                    renderer.enabled = false;
+                }
+                else if (IsTick(renderer))
+                {
+                    renderer.sharedMaterial = ink;
+                }
+                else
+                {
+                    parts.Add(renderer);
+                }
+            }
+
+            var root = model.transform.worldToLocalMatrix;
+            var bounds = BoundsIn(root, parts);
+            var toUnitBox = Matrix4x4.Scale(new Vector3(1f / bounds.size.x, 1f / bounds.size.y, 1f / bounds.size.z)) * Matrix4x4.Translate(-bounds.center) * root;
+            foreach (var part in parts)
+            {
+                var material = CreateLit(Color.white);
+                material.mainTexture = ObstacleLook.Texture(kind);
+                material.SetFloat("_BoxMap", 1f);
+                material.SetMatrix("_BoxMatrix", toUnitBox * part.transform.localToWorldMatrix);
+                part.sharedMaterial = material;
             }
         }
 
-        static Color SolidColor(ObstacleKind kind)
+        static Bounds BoundsIn(Matrix4x4 root, List<Renderer> parts)
         {
-            switch (kind)
+            var min = Vector3.positiveInfinity;
+            var max = Vector3.negativeInfinity;
+            foreach (var part in parts)
             {
-                case ObstacleKind.Book:
-                    return new Color(0.86f, 0.78f, 0.58f);
-                case ObstacleKind.PencilCase:
-                    return new Color(0.28f, 0.46f, 0.72f);
-                case ObstacleKind.Ruler:
-                    return new Color(0.78f, 0.62f, 0.32f);
-                case ObstacleKind.Cup:
-                    return new Color(0.92f, 0.93f, 0.95f);
-                default:
-                    throw new System.ArgumentOutOfRangeException(nameof(kind), kind, null);
+                var toRoot = root * part.transform.localToWorldMatrix;
+                var local = part.localBounds;
+                for (var i = 0; i < 8; i++)
+                {
+                    var side = new Vector3((i & 1) * 2 - 1, (i & 2) - 1, (i & 4) / 2 - 1);
+                    var corner = toRoot.MultiplyPoint3x4(local.center + Vector3.Scale(local.extents, side));
+                    min = Vector3.Min(min, corner);
+                    max = Vector3.Max(max, corner);
+                }
             }
+
+            return new Bounds((min + max) * 0.5f, max - min);
+        }
+
+        static bool IsWire(Renderer renderer)
+        {
+            return renderer.gameObject.name.StartsWith("Wire") || (renderer.transform.parent != null && renderer.transform.parent.name == "Wire");
+        }
+
+        static bool IsTick(Renderer renderer)
+        {
+            return renderer.gameObject.name.StartsWith("Tick");
         }
 
         public static void PaintAll(GameObject model, Material material)

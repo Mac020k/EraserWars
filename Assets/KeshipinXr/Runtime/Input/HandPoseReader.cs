@@ -41,6 +41,8 @@ namespace KeshipinXr
         {
             public Vector3 Point;
             public bool Held;
+            public HandSample Left;
+            public HandSample Right;
         }
 
         public ProbeInput Probe;
@@ -107,6 +109,12 @@ namespace KeshipinXr
         HandSample ReadHand(bool left)
         {
             var sample = new HandSample();
+#if UNITY_EDITOR
+            if (Probe != null)
+            {
+                return left ? Probe.Left : Probe.Right;
+            }
+#endif
             if (subsystem == null)
             {
                 return sample;

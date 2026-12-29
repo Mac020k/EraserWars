@@ -8,6 +8,7 @@ Shader "Keshipin/BoardSurface"
         _Fresnel ("Edge glow", Range(0,1)) = 0
         _Cracks ("Ice cracks", Range(0,1)) = 0
         _VertexColor ("Use vertex color", Range(0,1)) = 0
+        _BoxMap ("Map the texture by box side", Range(0,1)) = 0
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src", Float) = 1
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst", Float) = 0
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 2
@@ -48,6 +49,8 @@ Shader "Keshipin/BoardSurface"
                 float3 normal : TEXCOORD1;
                 float3 world : TEXCOORD2;
                 float3 local : TEXCOORD3;
+                float3 box : TEXCOORD4;
+                float3 boxNormal : TEXCOORD5;
                 fixed4 color : COLOR;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -59,6 +62,8 @@ Shader "Keshipin/BoardSurface"
             float _Fresnel;
             float _Cracks;
             float _VertexColor;
+            float _BoxMap;
+            float4x4 _BoxMatrix;
 
             v2f vert(appdata v)
             {
@@ -71,6 +76,8 @@ Shader "Keshipin/BoardSurface"
                 o.normal = UnityObjectToWorldNormal(v.normal);
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.local = v.vertex.xyz;
+                o.box = mul(_BoxMatrix, float4(v.vertex.xyz, 1.0)).xyz;
+                o.boxNormal = mul((float3x3)_BoxMatrix, v.normal);
                 o.color = lerp(fixed4(1,1,1,1), v.color, _VertexColor);
                 return o;
             }
@@ -100,10 +107,31 @@ Shader "Keshipin/BoardSurface"
                 return d2 - d1;
             }
 
+            // The texture holds one tile per box side: front and back below, top and side above. ObstacleLook.cs paints them.
+            float2 BoxUv(float3 p, float3 n)
+            {
+                float3 a = abs(n);
+                float2 face = float2(n.z > 0.0 ? -p.x : p.x, p.y);
+                float2 tile = float2(n.z > 0.0 ? 1.0 : 0.0, 0.0);
+                if (a.y >= max(a.x, a.z))
+                {
+                    face = p.xz;
+                    tile = float2(0.0, 1.0);
+                }
+                else if (a.x > a.z * 1.02) // The cup has faces at exactly 45 degrees. The margin keeps each on one tile.
+                {
+                    face = p.zy;
+                    tile = float2(1.0, 1.0);
+                }
+
+                return (tile + lerp(0.01, 0.99, saturate(face + 0.5))) * 0.5;
+            }
+
             fixed4 frag(v2f i) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
-                fixed4 c = tex2D(_MainTex, i.uv) * _BaseColor * i.color;
+                float2 uv = _BoxMap > 0.5 ? BoxUv(i.box, i.boxNormal) : i.uv;
+                fixed4 c = tex2D(_MainTex, uv) * _BaseColor * i.color;
                 float3 n = normalize(i.normal + float3(0, 1e-4, 0));
                 float light = saturate(dot(n, normalize(float3(0.35, 1.0, -0.45))) * 0.5 + 0.5);
                 c.rgb *= lerp(1.0, 0.45 + 0.6 * light, _Shade);

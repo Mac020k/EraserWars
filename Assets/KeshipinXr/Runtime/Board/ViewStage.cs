@@ -1,22 +1,27 @@
+using System;
 using UnityEngine;
 
 namespace KeshipinXr
 {
     public sealed class ViewStage : MonoBehaviour
     {
+        public Transform Desk => desk.transform;
+        public Transform Classroom => classroom.transform;
+        public Transform Legs => legs.transform;
+
         GameObject desk;
-        GameObject room;
+        GameObject legs;
+        GameObject classroom;
         Camera viewCamera;
-        Material deskMaterial;
-        Material roomMaterial;
+        ClassroomLook look;
 
         public void Bind(Camera camera)
         {
             viewCamera = camera;
-            deskMaterial = Wood();
-            roomMaterial = XrMaterials.CreateLit(new Color(0.55f, 0.72f, 0.48f));
-            desk = Make("DeskStage", new Vector3(1.2f, 0.04f, 0.8f), deskMaterial);
-            room = Make("VrRoom", new Vector3(8f, 0.04f, 8f), roomMaterial);
+            look = new ClassroomLook();
+            desk = RoundedDesk.CreateTop(transform, look.Desk);
+            legs = RoundedDesk.CreateLegs(transform, look);
+            classroom = ClassroomRoom.Build(transform, look);
             Apply(ViewMode.Passthrough, false);
         }
 
@@ -30,58 +35,39 @@ namespace KeshipinXr
 
             if (board.Locked)
             {
-                desk.transform.SetPositionAndRotation(board.ToWorld(new Vector3(0f, -0.02f, 0f)), board.Rotation);
-                room.transform.SetPositionAndRotation(board.ToWorld(new Vector3(0f, -0.06f, 0f)), board.Rotation);
+                desk.transform.SetPositionAndRotation(board.ToWorld(new Vector3(0f, -RoundedDesk.Thickness * 0.5f, 0f)), board.Rotation);
+                legs.transform.SetPositionAndRotation(board.Origin, board.Rotation);
+                classroom.transform.SetPositionAndRotation(board.ToWorld(new Vector3(0f, -RoundedDesk.TopAboveFloor, 0f)), board.Rotation);
             }
             else
             {
-                room.transform.position = new Vector3(0f, 0f, 0f);
+                classroom.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
             }
         }
 
         public void Apply(ViewMode mode, bool boardLocked)
         {
             desk.SetActive(mode != ViewMode.Passthrough && boardLocked);
-            room.SetActive(mode == ViewMode.FullVr);
+            legs.SetActive(mode == ViewMode.FullVr && boardLocked);
+            classroom.SetActive(mode == ViewMode.FullVr);
             if (viewCamera == null)
             {
                 return;
             }
 
             viewCamera.clearFlags = CameraClearFlags.SolidColor;
-            viewCamera.backgroundColor = mode == ViewMode.FullVr
-                ? new Color(0.62f, 0.78f, 0.86f, 1f)
-                : new Color(0f, 0f, 0f, 0f);
-        }
-
-        GameObject Make(string name, Vector3 size, Material material)
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = name;
-            go.transform.SetParent(transform, false);
-            go.transform.localScale = size;
-            Destroy(go.GetComponent<Collider>());
-            go.GetComponent<Renderer>().sharedMaterial = material;
-            return go;
-        }
-
-        static Material Wood()
-        {
-            var texture = new Texture2D(64, 64, TextureFormat.RGBA32, false);
-            texture.wrapMode = TextureWrapMode.Repeat;
-            for (var y = 0; y < 64; y++)
+            switch (mode)
             {
-                for (var x = 0; x < 64; x++)
-                {
-                    var grain = 0.55f + 0.12f * Mathf.Sin(x * 0.35f) + 0.06f * Mathf.Sin((x + y) * 0.11f);
-                    texture.SetPixel(x, y, new Color(grain, grain * 0.72f, grain * 0.42f));
-                }
+                case ViewMode.Passthrough:
+                case ViewMode.DeskTexture:
+                    viewCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                    break;
+                case ViewMode.FullVr:
+                    viewCamera.backgroundColor = new Color(0.55f, 0.70f, 0.88f, 1f);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(mode), mode, null);
             }
-
-            texture.Apply();
-            var material = XrMaterials.CreateLit(Color.white);
-            material.mainTexture = texture;
-            return material;
         }
     }
 }

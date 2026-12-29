@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace KeshipinXr
@@ -42,7 +43,17 @@ namespace KeshipinXr
         Hidden = 0,
         FaceVisible = 1,
         CardPresented = 2,
-        SettingsOpen = 3
+        SettingsOpen = 3,
+        HowToOpen = 4,
+        BoardOpen = 5
+    }
+
+    /// <summary>The window that opens when a press on the watch face ends.</summary>
+    public enum WatchSlideTarget
+    {
+        Settings = 0,
+        HowTo = 1,
+        Board = 2
     }
 
     public enum ObstacleKind
@@ -111,6 +122,43 @@ namespace KeshipinXr
         public Vector3 LocalCenter;
         public Vector2 LocalSize;
         public float RemainingSeconds;
+    }
+
+    /// <summary>What the board status window shows.</summary>
+    public readonly struct WatchBoardGlance
+    {
+        public readonly bool BoardPlaced;
+        public readonly int Obstacles;
+        public readonly int IcePatches;
+
+        /// <summary>Seconds left on each ice patch, in the same order as IceFieldController.Patches.</summary>
+        public readonly float[] IceRemaining;
+
+        /// <summary>Null outside a match.</summary>
+        public readonly WatchTurnGlance? Turn;
+
+        public WatchBoardGlance(bool boardPlaced, int obstacles, float[] iceRemaining, WatchTurnGlance? turn)
+        {
+            BoardPlaced = boardPlaced;
+            Obstacles = obstacles;
+            IceRemaining = iceRemaining ?? Array.Empty<float>();
+            IcePatches = IceRemaining.Length;
+            Turn = turn;
+        }
+    }
+
+    public readonly struct WatchTurnGlance
+    {
+        public readonly int Side;
+
+        /// <summary>Null while the erasers are still moving, when no clock runs.</summary>
+        public readonly float? SecondsLeft;
+
+        public WatchTurnGlance(int side, float? secondsLeft)
+        {
+            Side = side;
+            SecondsLeft = secondsLeft;
+        }
     }
 
     public struct FeedbackEvent

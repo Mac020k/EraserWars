@@ -71,5 +71,10 @@ namespace KeshipinXr
         {
             return Japanese ? ja : en;
         }
+
+        public string Seconds(float left)
+        {
+            return Mathf.CeilToInt(Mathf.Max(0f, left)) + T(" 秒", " s");
+        }
     }
 }

@@ -11,36 +11,68 @@ namespace KeshipinXr
         const float CardScale = 0.0006f;
         const float ColumnWidth = 400f;
         const float RowHeight = UiTokens.Hit;
+        const float InspectSeconds = 0.45f;
+        const float InspectScale = 2f;
+        const float FooterHeight = UiTokens.Space16 + UiTokens.Hit;
+        static readonly Vector2 SettingsSize = new Vector2(ColumnWidth * 2f + UiTokens.Space24 + UiTokens.Space32 * 2f, 624f);
 
         public WatchUiState State { get; private set; } = WatchUiState.Hidden;
-        public bool CardSelected { get; set; }
+        public CardTurnUse CardUse { get; private set; } = CardTurnUse.Available;
+        public CardInspect CardView { get; private set; } = CardInspect.Idle;
+        public bool CardSelected => CardUse == CardTurnUse.Selected;
+
+        /// <summary>The pointer belongs to the watch, the card, or an open window this frame.</summary>
         public bool ConsumedPress { get; private set; }
-        public Transform SettingsRoot => settingsCanvas.transform;
-        public bool SettingsPinned => settingsAnchor.Pinned;
+
+        /// <summary>The watch or the card did something this frame that deserves a click sound.</summary>
+        public bool Clicked { get; private set; }
+
+        /// <summary>The held press on the watch face, or null.</summary>
+        public WatchSlide? Slide { get; private set; }
+
+        public bool OverlayOpen => OpenWindow != null;
+
+        public WatchWindow OpenWindow
+        {
+            get
+            {
+                switch (State)
+                {
+                    case WatchUiState.Hidden:
+                    case WatchUiState.FaceVisible:
+                    case WatchUiState.CardPresented:
+                        return null;
+                    case WatchUiState.SettingsOpen:
+                        return settingsWindow;
+                    case WatchUiState.HowToOpen:
+                        return howTo.Window;
+                    case WatchUiState.BoardOpen:
+                        return board.Window;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(State), State, null);
+                }
+            }
+        }
 
         XrSettings settings;
         Camera viewCamera;
         Canvas watchCanvas;
         GameObject watchBody;
         Canvas cardCanvas;
-        Canvas settingsCanvas;
         WorldButton faceButton;
-        WorldButton cardButton;
-        WorldButton[] settingButtons;
+        WatchFaceMarks marks;
+        IceCardFace card;
+        WatchWindow settingsWindow;
+        HowToWindow howTo;
+        BoardStatusWindow board;
         CanvasGroup cardGroup;
-        CanvasGroup settingsGroup;
-        UiGlassGraphic settingsPanel;
-        Text settingsTitle;
-        Text cardState;
         Text[] groupTitles;
-        Transform gear;
-        readonly WindowAnchor settingsAnchor = new WindowAnchor();
         float cardAppear;
-        float settingsAppear;
-        float gearScale = 0.7f;
+        float cardOpen;
+        float? cardPressedAt;
+        bool slideOnDesktop;
         bool wasTouching;
         bool inMatch;
-        bool settingsJustOpened;
 
         public void Bind(XrSettings xrSettings, Camera camera)
         {
@@ -49,6 +81,8 @@ namespace KeshipinXr
             BuildWatch();
             BuildCard();
             BuildSettings();
+            howTo = new HowToWindow();
+            board = new BoardStatusWindow();
             RefreshLabels();
         }
 
@@ -60,6 +94,7 @@ namespace KeshipinXr
         public void Tick(HandPoseReader hands, bool shotBusy, bool cardAllowed)
         {
             ConsumedPress = false;
+            Clicked = false;
             var desktop = hands.UsingDesktopFallback;
             var watchHand = hands.WatchHand(settings.WatchOnLeft);
             var other = hands.Dominant(settings.WatchOnLeft);
@@ -79,7 +114,7 @@ namespace KeshipinXr
             }
 
             var faceVisible = desktop || (watchHand.Tracked && IsFaceVisible());
-            var showFace = faceVisible && !(desktop && State == WatchUiState.SettingsOpen);
+            var showFace = faceVisible && !(desktop && OverlayOpen);
             watchCanvas.gameObject.SetActive(showFace);
             if (watchBody != null)
             {
@@ -88,57 +123,59 @@ namespace KeshipinXr
 
             faceButton.SetText(DateTime.Now.ToString("HH:mm"));
             faceButton.SetReduceMotion(settings.ReduceEffects);
-            cardButton.SetReduceMotion(settings.ReduceEffects);
 
             var press = desktop ? DesktopPressed() : other.Tracked && !wasTouching;
             var finger = other.Tracked ? other.IndexTip.position : head.position - head.forward;
 
-            if (State == WatchUiState.SettingsOpen)
+            var window = OpenWindow;
+            if (window != null)
             {
-                settingsAnchor.Tick(settingsCanvas.transform, head, 0.4f);
-                var point = desktop ? WorldCanvasFactory.DesktopPoke(viewCamera, settingsCanvas.transform) : finger;
-                var touching = false;
-                foreach (var button in settingButtons)
-                {
-                    if (!button.gameObject.activeSelf)
-                    {
-                        continue;
-                    }
-
-                    button.Poke(point, press && !settingsJustOpened);
-                    touching |= button.Hovered;
-                }
-
-                settingsJustOpened = false;
+                window.Follow(head, settings.ReduceEffects);
+                wasTouching = window.Poke(desktop ? WorldCanvasFactory.DesktopPoke(viewCamera, window.Root) : finger, press);
                 ConsumedPress = desktop && press;
-                TickSettingsAppear();
-                wasTouching = touching;
-                TickGear(false);
+                marks.Tick(null, false, settings.ReduceEffects);
                 return;
             }
 
             if (!faceVisible)
             {
                 State = WatchUiState.Hidden;
+                Slide = null;
                 HideCard();
-                wasTouching = false;
-                TickGear(false);
+                marks.Tick(null, false, settings.ReduceEffects);
                 return;
             }
 
-            faceButton.Poke(desktop ? WorldCanvasFactory.DesktopPoke(viewCamera, watchCanvas.transform) : finger, press && !shotBusy);
+            var facePoint = desktop ? WorldCanvasFactory.DesktopPoke(viewCamera, watchCanvas.transform) : finger;
+            faceButton.Poke(facePoint, press && !shotBusy);
+            var local = transform.InverseTransformPoint(facePoint);
+            var held = desktop ? hands.DesktopHeld : Mathf.Abs(local.z) < WorldButton.PokeDepthMeters;
+            var interrupted = shotBusy || !(desktop || other.Tracked);
+            var ended = TickSlide(local, held, desktop, interrupted);
+            if (ended.HasValue)
+            {
+                Open(StateFor(ended.Value));
+                ConsumedPress = true;
+                Clicked = true;
+                marks.Tick(null, false, settings.ReduceEffects);
+                return;
+            }
+
+            ConsumedPress = Slide.HasValue;
             var touched = false;
-            if (cardAllowed && !faceButton.Hovered)
+            if (cardAllowed && !Slide.HasValue && (cardPressedAt.HasValue || !faceButton.Hovered))
             {
                 State = WatchUiState.CardPresented;
                 TickCard(desktop);
-                cardButton.Poke(desktop ? WorldCanvasFactory.DesktopPoke(viewCamera, cardCanvas.transform) : finger, press && !shotBusy);
-                touched = cardButton.Hovered;
-                if (cardButton.ConsumePress())
+                card.Button.Poke(desktop ? WorldCanvasFactory.DesktopPoke(viewCamera, cardCanvas.transform) : finger, press && !shotBusy);
+                touched = card.Button.Hovered;
+                if (desktop)
                 {
-                    CardSelected = !CardSelected;
-                    ConsumedPress = true;
-                    RefreshLabels();
+                    TickCardPress(hands.DesktopHeld, card.Button.Hovered);
+                }
+                else
+                {
+                    TickCardPress(card.Button.Hovered, other.Tracked);
                 }
             }
             else
@@ -154,13 +191,131 @@ namespace KeshipinXr
                 }
             }
 
-            wasTouching = touched || faceButton.Hovered;
-            TickGear(faceButton.Hovered);
+            // A finger that was lost while touching must lift off before it can press again.
+            if (desktop || other.Tracked)
+            {
+                wasTouching = touched || faceButton.Hovered || Slide.HasValue;
+            }
+
+            marks.Tick(Slide, faceButton.Hovered, settings.ReduceEffects);
+        }
+
+        /// <summary>Starts, moves, or ends the press on the face. Returns the window to open on the frame the press ends.</summary>
+        WatchSlideTarget? TickSlide(Vector2 local, bool held, bool desktop, bool interrupted)
+        {
             if (faceButton.ConsumePress())
             {
-                OpenSettings();
-                ConsumedPress = true;
+                Slide = WatchSlide.Begin(local);
+                slideOnDesktop = desktop;
+                return null;
             }
+
+            if (!Slide.HasValue)
+            {
+                return null;
+            }
+
+            // Losing both hands in the Editor switches to the mouse, which must not count as a release.
+            if (interrupted || desktop != slideOnDesktop)
+            {
+                Slide = null;
+                return null;
+            }
+
+            if (held)
+            {
+                Slide = Slide.Value.MoveTo(local);
+                if (!Slide.Value.LeftFace)
+                {
+                    return null;
+                }
+            }
+
+            var target = Slide.Value.Target;
+            Slide = null;
+            return target;
+        }
+
+        static WatchUiState StateFor(WatchSlideTarget target)
+        {
+            switch (target)
+            {
+                case WatchSlideTarget.Settings:
+                    return WatchUiState.SettingsOpen;
+                case WatchSlideTarget.HowTo:
+                    return WatchUiState.HowToOpen;
+                case WatchSlideTarget.Board:
+                    return WatchUiState.BoardOpen;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(target), target, null);
+            }
+        }
+
+        /// <summary>A short press toggles the card when it ends. A press held past InspectSeconds explains the card instead, for as long as it lasts.</summary>
+        void TickCardPress(bool held, bool endsOnCard)
+        {
+            if (card.Button.ConsumePress())
+            {
+                cardPressedAt = Time.unscaledTime;
+            }
+
+            if (!cardPressedAt.HasValue)
+            {
+                return;
+            }
+
+            ConsumedPress = true;
+            if (held)
+            {
+                if (CardView == CardInspect.Idle && card.Button.Hovered && Time.unscaledTime - cardPressedAt.Value >= InspectSeconds)
+                {
+                    CardView = CardInspect.Inspecting;
+                    Clicked = true;
+                }
+
+                return;
+            }
+
+            var tapped = CardView == CardInspect.Idle && endsOnCard;
+            cardPressedAt = null;
+            CardView = CardInspect.Idle;
+            if (tapped)
+            {
+                ToggleCard();
+            }
+        }
+
+        void ToggleCard()
+        {
+            switch (CardUse)
+            {
+                case CardTurnUse.Available:
+                    CardUse = CardTurnUse.Selected;
+                    break;
+                case CardTurnUse.Selected:
+                    CardUse = CardTurnUse.Available;
+                    break;
+                case CardTurnUse.Spent:
+                    return;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(CardUse), CardUse, null);
+            }
+
+            Clicked = true;
+            card.Refresh(CardUse, settings);
+        }
+
+        public void SpendCard()
+        {
+            CardUse = CardTurnUse.Spent;
+            card.Refresh(CardUse, settings);
+        }
+
+        /// <summary>Makes the card usable again at the start of a player turn.</summary>
+        public void ReadyCard()
+        {
+            CardUse = CardTurnUse.Available;
+            card.Refresh(CardUse, settings);
         }
 
         public static bool ProbePress;
@@ -177,39 +332,53 @@ namespace KeshipinXr
                 return faceButton;
             }
 
-            if (id == cardButton.Id)
+            if (id == card.Button.Id)
             {
-                return cardButton;
+                return card.Button;
             }
 
-            return Array.Find(settingButtons, b => b.Id == id);
+            return settingsWindow.Find(id) ?? howTo.Window.Find(id) ?? board.Window.Find(id);
         }
 
         public bool ConsumeSetting(string id)
         {
-            var button = Array.Find(settingButtons, b => b.Id == id);
+            var button = settingsWindow.Find(id);
             return button != null && button.ConsumePress();
         }
 
-        public void TogglePin()
+        /// <summary>Runs the lock and close buttons, which are all that the how-to and board windows have.</summary>
+        public bool ConsumeLockOrClose()
         {
-            if (settingsAnchor.Pinned)
+            var window = OpenWindow;
+            if (window.Pin.ConsumePress())
             {
-                settingsAnchor.Follow();
-            }
-            else
-            {
-                settingsAnchor.Pin();
+                window.TogglePin();
+                return true;
             }
 
-            RefreshLabels();
+            if (window.Close.ConsumePress())
+            {
+                CloseWindow();
+                return true;
+            }
+
+            return false;
         }
 
-        public void CloseSettings()
+        public void CloseWindow()
         {
+            OpenWindow.Hide();
             State = WatchUiState.FaceVisible;
-            settingsCanvas.gameObject.SetActive(false);
-            settingsAnchor.Follow();
+        }
+
+        public void ShowBoard(WatchBoardGlance glance)
+        {
+            board.Refresh(glance, settings);
+        }
+
+        public string BoardValue(int row)
+        {
+            return board.Value(row);
         }
 
         void TickCard(bool desktop)
@@ -217,6 +386,11 @@ namespace KeshipinXr
             cardCanvas.gameObject.SetActive(true);
             cardAppear = Mathf.MoveTowards(cardAppear, 1f, Time.unscaledDeltaTime * 4f);
             var ease = 1f - Mathf.Pow(1f - cardAppear, 3f);
+            var target = CardView == CardInspect.Inspecting ? 1f : 0f;
+            cardOpen = settings.ReduceEffects ? target : Mathf.MoveTowards(cardOpen, target, Time.unscaledDeltaTime / 0.18f);
+            var open = 1f - Mathf.Pow(1f - cardOpen, 3f);
+            var scale = CardScale * Mathf.Lerp(1f, InspectScale, open);
+            card.SetInspect(open);
             var head = viewCamera.transform;
             var inward = settings.WatchOnLeft ? 1f : -1f;
             var rest = desktop
@@ -228,53 +402,36 @@ namespace KeshipinXr
                 position += (head.position - position).normalized * 0.02f;
             }
 
+            // The bottom edge stays put, so the enlarged card never covers the watch or leaves the finger.
+            position += head.up * (IceCardFace.Size.y * (scale - CardScale) * 0.5f);
             cardCanvas.transform.SetPositionAndRotation(position, Quaternion.LookRotation(position - head.position, head.up));
             if (settings.ReduceEffects)
             {
-                cardCanvas.transform.localScale = Vector3.one * CardScale;
+                cardCanvas.transform.localScale = Vector3.one * scale;
                 cardGroup.alpha = cardAppear;
-                cardButton.Glass.SetLens(1f);
+                card.Button.Glass.SetLens(1f);
             }
             else
             {
-                cardCanvas.transform.localScale = Vector3.one * CardScale * Mathf.Lerp(0.6f, 1f, ease);
+                cardCanvas.transform.localScale = Vector3.one * scale * Mathf.Lerp(0.6f, 1f, ease);
                 cardGroup.alpha = Mathf.Min(1f, cardAppear * 2f);
-                cardButton.Glass.SetLens(Mathf.Lerp(2.5f, 1f, ease));
+                card.Button.Glass.SetLens(Mathf.Lerp(2.5f, 1f, ease));
             }
         }
 
         void HideCard()
         {
             cardAppear = 0f;
+            cardOpen = 0f;
+            cardPressedAt = null;
+            CardView = CardInspect.Idle;
             cardCanvas.gameObject.SetActive(false);
-        }
-
-        void TickSettingsAppear()
-        {
-            settingsAppear = Mathf.MoveTowards(settingsAppear, 1f, Time.unscaledDeltaTime / 0.18f);
-            var ease = 1f - Mathf.Pow(1f - settingsAppear, 3f);
-            settingsGroup.alpha = ease;
-            var motion = !settings.ReduceEffects;
-            settingsCanvas.transform.localScale = Vector3.one * UiTokens.MetresPerUnit * (0.4f / 0.72f) * (motion ? Mathf.Lerp(0.96f, 1f, ease) : 1f);
-            settingsPanel.SetLens(motion ? Mathf.Lerp(2f, 1f, ease) : 1f);
-        }
-
-        void TickGear(bool hovered)
-        {
-            if (gear == null)
-            {
-                return;
-            }
-
-            var target = hovered ? 1.35f : 0.7f;
-            gearScale = settings.ReduceEffects ? target : Mathf.Lerp(gearScale, target, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
-            gear.localScale = Vector3.one * gearScale;
         }
 
         public void RefreshLabels()
         {
-            settingsTitle.fontSize = UiTokens.Size(UiTokens.TitleSize);
-            settingsTitle.text = settings.T("設定", "Settings");
+            settingsWindow.SetTitle(settings.T("設定", "Settings"));
+            howTo.Refresh(settings);
             for (var i = 0; i < groupTitles.Length; i++)
             {
                 groupTitles[i].fontSize = UiTokens.Size(UiTokens.CaptionSize);
@@ -302,23 +459,12 @@ namespace KeshipinXr
             quit.SetText(settings.T("試合をやめる", "Quit match"));
             quit.SetReduceMotion(settings.ReduceEffects);
             quit.gameObject.SetActive(inMatch);
-            Find("close").SetText(settings.T("閉じる", "Close"));
-            Find("close").SetReduceMotion(settings.ReduceEffects);
-            Find("exit").SetText(settings.T("アプリを閉じる", "Close app"));
-            Find("exit").SetReduceMotion(settings.ReduceEffects);
-            Find("home").SetText(settings.T("ホームへ戻る", "Home"));
             Find("home").SetReduceMotion(settings.ReduceEffects);
-            Find("pin").SetText(settingsAnchor.Pinned ? settings.T("追従", "Follow") : settings.T("固定", "Pin"));
-            Find("pin").SetReduceMotion(settings.ReduceEffects);
             LayoutFooter();
 
-            cardButton.SetText("Ice Field");
-            cardButton.ApplyTextScale();
-            cardState.fontSize = UiTokens.Size(UiTokens.CaptionSize);
-            cardState.text = CardSelected ? settings.T("選択中", "Selected") : settings.T("机を凍らせる", "Freeze the desk");
-            cardButton.SetFill(CardSelected ? UiGlassKind.Tinted : UiGlassKind.Regular, UiShape.Squircle, CardSelected ? UiTokens.IceSelectedFill : UiTokens.IceFill, UiTokens.Space32 + UiTokens.Space8);
+            card.Refresh(CardUse, settings);
             faceButton.ApplyTextScale();
-            foreach (var button in settingButtons)
+            foreach (var button in settingsWindow.Buttons)
             {
                 button.ApplyTextScale();
             }
@@ -339,26 +485,10 @@ namespace KeshipinXr
             }
         }
 
+        /// <summary>Quitting is offered only in a match, so the panel grows downward to make room for it.</summary>
         void LayoutFooter()
         {
-            var lower = Find("exit").Rect.anchoredPosition.y;
-            var upper = lower + UiTokens.Hit + UiTokens.Space8;
-            Find("exit").Rect.sizeDelta = new Vector2(240f, UiTokens.Hit);
-            Find("home").Rect.sizeDelta = new Vector2(240f, UiTokens.Hit);
-            Find("exit").Rect.anchoredPosition = new Vector2(-130f, lower);
-            Find("home").Rect.anchoredPosition = new Vector2(130f, lower);
-            if (inMatch)
-            {
-                Find("quit").Rect.sizeDelta = new Vector2(240f, UiTokens.Hit);
-                Find("close").Rect.sizeDelta = new Vector2(240f, UiTokens.Hit);
-                Find("quit").Rect.anchoredPosition = new Vector2(-130f, upper);
-                Find("close").Rect.anchoredPosition = new Vector2(130f, upper);
-            }
-            else
-            {
-                Find("close").Rect.sizeDelta = new Vector2(240f, UiTokens.Hit);
-                Find("close").Rect.anchoredPosition = new Vector2(0f, upper);
-            }
+            settingsWindow.GrowDown(inMatch ? FooterHeight : 0f);
         }
 
         static string Level(float value)
@@ -382,16 +512,17 @@ namespace KeshipinXr
 
         public void OpenSettings()
         {
-            State = WatchUiState.SettingsOpen;
-            settingsCanvas.gameObject.SetActive(true);
-            settingsAnchor.Follow();
-            var pose = WorldCanvasFactory.InFrontOf(viewCamera.transform, 0.4f);
-            settingsCanvas.transform.SetPositionAndRotation(pose.position, pose.rotation);
-            settingsAppear = 0f;
-            settingsJustOpened = true;
-            TickSettingsAppear();
+            Open(WatchUiState.SettingsOpen);
+        }
+
+        void Open(WatchUiState next)
+        {
+            OpenWindow?.Hide();
+            State = next;
+            Slide = null;
             HideCard();
             RefreshLabels();
+            OpenWindow.Show(viewCamera.transform, settings.ReduceEffects);
         }
 
         bool IsFaceVisible()
@@ -419,101 +550,48 @@ namespace KeshipinXr
             var digits = faceButton.transform.Find("Label") as RectTransform;
             digits.offsetMin = new Vector2(8f, 36f);
             digits.offsetMax = new Vector2(-8f, -8f);
-            BuildGear(faceButton.transform);
-        }
-
-        void BuildGear(Transform parent)
-        {
-            var root = new GameObject("GearMark", typeof(RectTransform));
-            root.transform.SetParent(parent, false);
-            gear = root.transform;
-            var rect = (RectTransform)gear;
-            rect.sizeDelta = new Vector2(36f, 36f);
-            rect.anchoredPosition = new Vector2(0f, -48f);
-            WorldCanvasFactory.AddSurface(gear, "Hub", new Vector2(14f, 14f), Vector2.zero, UiGlassKind.Plain, UiShape.Circle, UiTokens.SecondaryLabel);
-            for (var i = 0; i < 8; i++)
-            {
-                var angle = i * 45f * Mathf.Deg2Rad;
-                var tooth = WorldCanvasFactory.AddSurface(gear, "Tooth" + i, new Vector2(8f, 10f), new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * 12f, UiGlassKind.Plain, UiShape.Squircle, UiTokens.SecondaryLabel, 3f);
-                tooth.rectTransform.localRotation = Quaternion.Euler(0f, 0f, i * 45f);
-            }
-
-            gear.localScale = Vector3.one * gearScale;
+            marks = new WatchFaceMarks(faceButton.transform, digits.GetComponent<Text>());
         }
 
         void BuildCard()
         {
-            cardCanvas = WorldCanvasFactory.Create("IceCard", transform, new Vector2(150f, 200f), 1);
+            cardCanvas = WorldCanvasFactory.Create("IceCard", transform, IceCardFace.Size, 1);
             cardCanvas.transform.localScale = Vector3.one * CardScale;
             cardGroup = cardCanvas.GetComponent<CanvasGroup>();
-            cardButton = WorldButton.Create(cardCanvas.transform, "card");
-            cardButton.Build("Ice Field", new Vector2(150f, 200f), UiButtonRole.Secondary, UiShape.Squircle, UiGlassKind.Regular);
-            cardButton.SetFontSize(Mathf.RoundToInt(UiTokens.ButtonText));
-            var label = cardButton.transform.Find("Label").GetComponent<Text>();
-            label.font = WorldCanvasFactory.UiFont(true);
-            label.rectTransform.offsetMax = new Vector2(-UiTokens.Space8, -UiTokens.Space32 * 2f);
-            cardState = WorldCanvasFactory.AddLabel(cardButton.transform, "State", new Vector2(140f, 28f), new Vector2(0f, -68f), UiTokens.CaptionSize, TextAnchor.MiddleCenter, UiTokens.Label);
-
-            var mesh = XrVisuals.Instantiate(XrVisuals.IceCard, cardButton.transform);
-            if (mesh != null)
-            {
-                mesh.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
-                mesh.transform.localPosition = new Vector3(0f, 40f, -12f);
-                mesh.transform.localScale = Vector3.one * 1200f;
-                XrMaterials.PaintAll(mesh, XrMaterials.CreateUnlit(new Color(0.75f, 0.95f, 1f)));
-            }
-
+            card = IceCardFace.Create(cardCanvas.transform, "card");
             cardCanvas.gameObject.SetActive(false);
         }
 
         void BuildSettings()
         {
-            var size = new Vector2(ColumnWidth * 2f + UiTokens.Space24 + UiTokens.Space32 * 2f, 860f);
-            settingsCanvas = WorldCanvasFactory.Create("SettingsMenu", null, size, 2);
-            settingsGroup = settingsCanvas.GetComponent<CanvasGroup>();
-            settingsPanel = WorldCanvasFactory.AddPanel(settingsCanvas.transform, size);
-            var top = size.y * 0.5f - UiTokens.Space32;
-            settingsTitle = WorldCanvasFactory.AddLabel(settingsCanvas.transform, "Title", new Vector2(420f, 48f), new Vector2(-24f, top - 20f), UiTokens.TitleSize, TextAnchor.MiddleCenter, UiTokens.Label, true);
-
-            var list = new List<WorldButton>();
+            var size = SettingsSize;
+            settingsWindow = new WatchWindow("SettingsMenu", size, "pin", "close");
+            var list = settingsWindow.Buttons;
             groupTitles = new Text[4];
             var dx = (ColumnWidth + UiTokens.Space24) * 0.5f;
-            var start = top - 60f;
+            var start = size.y * 0.5f - UiTokens.HeaderHeight - UiTokens.Space16;
             var left = AddGroup(list, 0, -dx, start, "master", "bgm", "se", "ui");
             AddGroup(list, 1, -dx, left, "fx", "flash");
             var right = AddGroup(list, 2, dx, start, "power", "turn", "lang", "watch", "text", "view");
             AddGroup(list, 3, dx, right, "board");
-            var footerY = -size.y * 0.5f + UiTokens.Space32 + UiTokens.Hit * 0.5f;
-            var footerTop = footerY + UiTokens.Hit + UiTokens.Space8;
-            list.Add(MakeFooter(settingsCanvas.transform, "quit", UiButtonRole.Destructive, UiGlassKind.Plain, footerTop));
-            list.Add(MakeFooter(settingsCanvas.transform, "close", UiButtonRole.Cancel, UiGlassKind.Clear, footerTop));
-            list.Add(MakeFooter(settingsCanvas.transform, "exit", UiButtonRole.Destructive, UiGlassKind.Plain, footerY));
-            list.Add(MakeFooter(settingsCanvas.transform, "home", UiButtonRole.Secondary, UiGlassKind.Clear, footerY));
-            var pin = WorldButton.Create(settingsCanvas.transform, "pin");
-            pin.Build("", new Vector2(72f, 56f), UiButtonRole.Secondary, UiShape.Squircle, UiGlassKind.Clear);
-            pin.Rect.anchoredPosition = new Vector2(size.x * 0.5f - 56f, size.y * 0.5f - 36f);
-            list.Add(pin);
-            settingButtons = list.ToArray();
-            settingsCanvas.gameObject.SetActive(false);
-        }
-
-        static WorldButton MakeFooter(Transform parent, string id, UiButtonRole role, UiGlassKind kind, float y)
-        {
-            var button = WorldButton.Create(parent, id);
-            button.Build("", new Vector2(240f, UiTokens.Hit), role, UiShape.Squircle, kind);
-            button.Rect.anchoredPosition = new Vector2(0f, y);
-            return button;
+            var quit = WorldButton.Create(settingsWindow.Root, "quit");
+            quit.Build("", new Vector2(240f, UiTokens.Hit), UiButtonRole.Destructive, UiShape.Squircle, UiGlassKind.Plain);
+            quit.Rect.anchoredPosition = new Vector2(0f, -size.y * 0.5f + UiTokens.Space32 + UiTokens.Hit * 0.5f - FooterHeight);
+            list.Add(quit);
+            var home = WorldButton.CreateIcon(settingsWindow.Root, "home", UiGlyph.Home);
+            home.Rect.anchoredPosition = WorldCanvasFactory.HeaderSlot(size, -1);
+            list.Add(home);
         }
 
         float AddGroup(List<WorldButton> list, int index, float x, float top, params string[] ids)
         {
-            groupTitles[index] = WorldCanvasFactory.AddLabel(settingsCanvas.transform, "Group" + index, new Vector2(ColumnWidth - UiTokens.Space32, 28f), new Vector2(x, top - 14f), UiTokens.CaptionSize, TextAnchor.MiddleLeft, UiTokens.SecondaryLabel);
+            groupTitles[index] = WorldCanvasFactory.AddLabel(settingsWindow.Root, "Group" + index, new Vector2(ColumnWidth - UiTokens.Space32, 28f), new Vector2(x, top - 14f), UiTokens.CaptionSize, TextAnchor.MiddleLeft, UiTokens.SecondaryLabel);
             var y = top - 32f;
             var height = RowHeight * ids.Length;
-            WorldCanvasFactory.AddSurface(settingsCanvas.transform, "GroupSurface" + index, new Vector2(ColumnWidth, height), new Vector2(x, y - height * 0.5f), UiGlassKind.Plain, UiShape.Squircle, UiTokens.PlainFill, UiTokens.InnerCorner);
+            WorldCanvasFactory.AddSurface(settingsWindow.Root, "GroupSurface" + index, new Vector2(ColumnWidth, height), new Vector2(x, y - height * 0.5f), UiGlassKind.Plain, UiShape.Squircle, UiTokens.PlainFill, UiTokens.InnerCorner);
             foreach (var id in ids)
             {
-                var row = WorldButton.Create(settingsCanvas.transform, id);
+                var row = WorldButton.Create(settingsWindow.Root, id);
                 row.BuildRow(new Vector2(ColumnWidth, RowHeight), id == "quit" ? UiButtonRole.Destructive : UiButtonRole.Secondary);
                 row.Rect.anchoredPosition = new Vector2(x, y - RowHeight * 0.5f);
                 if (id == "fx" || id == "flash")

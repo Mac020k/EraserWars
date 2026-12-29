@@ -5,8 +5,12 @@ namespace KeshipinXr
 {
     public sealed class IceFieldController : MonoBehaviour
     {
+        public const float PatchSeconds = 18f;
+        public static readonly Vector2 PatchSize = new Vector2(0.12f, 0.10f);
+
         readonly List<PatchView> patches = new List<PatchView>();
         BoardFrame board;
+        GameObject preview;
 
         public IReadOnlyList<PatchView> Patches => patches;
 
@@ -33,9 +37,40 @@ namespace KeshipinXr
             var patch = new IcePatch
             {
                 LocalCenter = new Vector3(localCenter.x, 0.002f, localCenter.z),
-                LocalSize = new Vector2(0.12f, 0.10f),
-                RemainingSeconds = 18f
+                LocalSize = PatchSize,
+                RemainingSeconds = PatchSeconds
             };
+            var visual = CreatePatchModel();
+            XrMaterials.PaintIce(visual);
+
+            patches.Add(new PatchView { Data = patch, Visual = visual });
+            RefreshVisuals();
+        }
+
+        /// <summary>Shows where the ice would go while the player is still choosing.</summary>
+        public void ShowPreview(Vector3 localCenter)
+        {
+            if (preview == null)
+            {
+                preview = CreatePatchModel();
+                preview.name = "IcePreview";
+                XrMaterials.PaintAll(preview, XrMaterials.CreateGhost(new Color(0.55f, 0.88f, 1f, 0.3f)));
+            }
+
+            preview.SetActive(true);
+            PosePatch(preview.transform, new Vector3(localCenter.x, 0.002f, localCenter.z), PatchSize);
+        }
+
+        public void HidePreview()
+        {
+            if (preview != null)
+            {
+                preview.SetActive(false);
+            }
+        }
+
+        GameObject CreatePatchModel()
+        {
             var visual = XrVisuals.Instantiate(XrVisuals.IcePatch, transform);
             if (visual == null)
             {
@@ -43,10 +78,13 @@ namespace KeshipinXr
                 visual.transform.SetParent(transform, false);
             }
 
-            XrMaterials.PaintIce(visual);
+            return visual;
+        }
 
-            patches.Add(new PatchView { Data = patch, Visual = visual });
-            RefreshVisuals();
+        void PosePatch(Transform visual, Vector3 localCenter, Vector2 size)
+        {
+            visual.SetPositionAndRotation(board.ToWorld(localCenter), board.Rotation);
+            visual.localScale = new Vector3(size.x / 0.125f, 1f, size.y / 0.085f);
         }
 
         public bool Contains(Vector3 world)
@@ -140,9 +178,7 @@ namespace KeshipinXr
                     continue;
                 }
 
-                view.Visual.transform.position = board.ToWorld(view.Data.LocalCenter);
-                view.Visual.transform.rotation = board.Rotation;
-                view.Visual.transform.localScale = new Vector3(view.Data.LocalSize.x / 0.125f, 1f, view.Data.LocalSize.y / 0.085f);
+                PosePatch(view.Visual.transform, view.Data.LocalCenter, view.Data.LocalSize);
             }
         }
 

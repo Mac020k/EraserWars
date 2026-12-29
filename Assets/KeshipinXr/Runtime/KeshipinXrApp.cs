@@ -56,7 +56,8 @@ namespace KeshipinXr
         bool playerWon;
         float menuScale;
         bool menuPinned;
-        WorldButton menuPin;
+        PinLock menuPin;
+        WorldButton menuHome;
         bool creditsOpen;
         Text creditsBody;
         UiGlassGraphic creditsSurface;
@@ -91,6 +92,7 @@ namespace KeshipinXr
             TickWatch();
             TickScreen();
             TickAim();
+            TickIcePreview();
             TickTurnMarker();
             TickHud();
             WristWatchController.ProbePress = false;
@@ -226,8 +228,8 @@ namespace KeshipinXr
                         settings.T("CPU 対戦を始める", "Start CPU match"),
                         settings.T("設定を開く", "Open settings"),
                         settings.T("クレジットを見る", "View credits"),
-                        settings.T("アプリを閉じる", "Close app"),
-                        settings.T("ホームへ戻る", "Home"));
+                        "",
+                        "");
                     HideMatch();
                     break;
                 case AppScreen.PrePlay:
@@ -304,14 +306,25 @@ namespace KeshipinXr
                 uiConsumed = true;
             }
 
-            menuPin.Poke(poke, pressed);
-            if (menuPin.ConsumePress())
+            menuPin.Button.Poke(poke, pressed);
+            if (menuPin.Button.ConsumePress())
             {
                 uiConsumed = true;
                 audio.PlayMenuConfirm();
                 menuPinned = !menuPinned;
-                RefreshMenuPin();
                 return;
+            }
+
+            if (menuHome.gameObject.activeSelf)
+            {
+                menuHome.Poke(poke, pressed);
+                if (menuHome.ConsumePress())
+                {
+                    uiConsumed = true;
+                    audio.PlayMenuConfirm();
+                    AppExit.GoHome();
+                    return;
+                }
             }
 
             for (var i = 0; i < menuButtons.Length; i++)
@@ -357,14 +370,6 @@ namespace KeshipinXr
                     else if (index == 2)
                     {
                         ShowCredits();
-                    }
-                    else if (index == 3)
-                    {
-                        AppExit.Quit();
-                    }
-                    else if (index == 4)
-                    {
-                        AppExit.GoHome();
                     }
 
                     break;
@@ -467,7 +472,7 @@ namespace KeshipinXr
 
         void TickPrePlay()
         {
-            if (uiConsumed || watch.State == WatchUiState.SettingsOpen)
+            if (uiConsumed || watch.OverlayOpen)
             {
                 return;
             }
@@ -539,8 +544,7 @@ namespace KeshipinXr
                     {
                         ice.AddPatch(local);
                         audio.PlayIce(PointerOnDesk());
-                        watch.CardSelected = false;
-                        watch.RefreshLabels();
+                        watch.SpendCard();
                         phase = MatchPhase.PlayerTurn;
                     }
 
@@ -620,6 +624,21 @@ namespace KeshipinXr
             {
                 aimArrow.Hide();
             }
+        }
+
+        void TickIcePreview()
+        {
+            if (screen == AppScreen.Play && phase == MatchPhase.CardTargeting && !uiConsumed)
+            {
+                var local = boardLock.Frame.ToLocal(PointerOnDesk());
+                if (boardLock.Frame.ContainsLocal(local))
+                {
+                    ice.ShowPreview(local);
+                    return;
+                }
+            }
+
+            ice.HidePreview();
         }
 
         /// <summary>The side the board and HUD are colored for: whoever aims, or whoever shot last while things still move.</summary>
@@ -718,6 +737,7 @@ namespace KeshipinXr
                 return;
             }
 
+            watch.ReadyCard();
             phase = MatchPhase.PlayerTurn;
             turnTimer = settings.TurnSeconds;
         }
@@ -727,8 +747,7 @@ namespace KeshipinXr
             ice.Clear();
             PlaceErasers();
             lastShotIndex = 1;
-            watch.CardSelected = false;
-            watch.RefreshLabels();
+            watch.ReadyCard();
             phase = MatchPhase.PlayerTurn;
             turnTimer = settings.TurnSeconds;
             boardLock.SetDetecting(false);
@@ -1055,15 +1074,15 @@ namespace KeshipinXr
         void TickWatch()
         {
             var busy = pinch.Busy || flick.State == FlickPoseState.Charging || flick.State == FlickPoseState.Armed;
-            var wasOpen = watch.State == WatchUiState.SettingsOpen;
+            var wasOpen = watch.OverlayOpen;
             watch.Tick(hands, busy, screen == AppScreen.Play && (phase == MatchPhase.PlayerTurn || phase == MatchPhase.CardTargeting));
-            uiConsumed = watch.ConsumedPress || watch.State == WatchUiState.SettingsOpen;
-            if (!wasOpen && watch.ConsumedPress)
+            uiConsumed = watch.ConsumedPress || watch.OverlayOpen;
+            if (!wasOpen && watch.Clicked)
             {
-                audio.PlayUi(watch.State == WatchUiState.SettingsOpen);
+                audio.PlayUi(watch.OverlayOpen);
             }
 
-            var menuVisible = screen != AppScreen.Play && watch.State != WatchUiState.SettingsOpen;
+            var menuVisible = screen != AppScreen.Play && !watch.OverlayOpen;
             if (menuVisible && !menuCanvas.gameObject.activeSelf)
             {
                 menuPinned = false;
@@ -1071,31 +1090,88 @@ namespace KeshipinXr
             }
 
             menuCanvas.gameObject.SetActive(menuVisible);
-            hudCanvas.gameObject.SetActive(screen == AppScreen.Play && watch.State != WatchUiState.SettingsOpen);
-            if (watch.State != WatchUiState.SettingsOpen)
+            hudCanvas.gameObject.SetActive(screen == AppScreen.Play && !watch.OverlayOpen);
+            switch (watch.State)
             {
-                return;
+                case WatchUiState.Hidden:
+                case WatchUiState.FaceVisible:
+                case WatchUiState.CardPresented:
+                    break;
+                case WatchUiState.SettingsOpen:
+                    TickSettings();
+                    break;
+                case WatchUiState.BoardOpen:
+                    watch.ShowBoard(GlanceAtBoard());
+                    TickLockAndClose();
+                    break;
+                case WatchUiState.HowToOpen:
+                    TickLockAndClose();
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(watch.State), watch.State, null);
+            }
+        }
+
+        void TickLockAndClose()
+        {
+            if (watch.ConsumeLockOrClose())
+            {
+                audio.PlayUi(false);
+            }
+        }
+
+        WatchBoardGlance GlanceAtBoard()
+        {
+            var iceRemaining = new float[ice.Patches.Count];
+            for (var i = 0; i < ice.Patches.Count; i++)
+            {
+                iceRemaining[i] = ice.Patches[i].Data.RemainingSeconds;
             }
 
+            return new WatchBoardGlance(boardLock.Frame.Locked, obstacles.Count, iceRemaining, screen == AppScreen.Play ? GlanceAtTurn() : null);
+        }
+
+        WatchTurnGlance? GlanceAtTurn()
+        {
+            switch (phase)
+            {
+                case MatchPhase.PlayerTurn:
+                case MatchPhase.CardTargeting:
+                    return new WatchTurnGlance(TurnSide, turnTimer);
+                case MatchPhase.CpuTurn:
+                    return new WatchTurnGlance(TurnSide, cpu.SecondsLeft);
+                case MatchPhase.Simulating:
+                    return new WatchTurnGlance(TurnSide, null);
+                case MatchPhase.PlaceBoard:
+                case MatchPhase.PlaceObstacles:
+                case MatchPhase.GameOver:
+                    return null;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(phase), phase, null);
+            }
+        }
+
+        void TickSettings()
+        {
             if (watch.ConsumeSetting("master"))
             {
-                settings.MasterVolume = Cycle(settings.MasterVolume);
+                settings.MasterVolume = NextVolume(settings.MasterVolume);
             }
             else if (watch.ConsumeSetting("bgm"))
             {
-                settings.BgmVolume = Cycle(settings.BgmVolume);
+                settings.BgmVolume = NextVolume(settings.BgmVolume);
             }
             else if (watch.ConsumeSetting("se"))
             {
-                settings.SeVolume = Cycle(settings.SeVolume);
+                settings.SeVolume = NextVolume(settings.SeVolume);
             }
             else if (watch.ConsumeSetting("ui"))
             {
-                settings.UiVolume = Cycle(settings.UiVolume);
+                settings.UiVolume = NextVolume(settings.UiVolume);
             }
             else if (watch.ConsumeSetting("power"))
             {
-                settings.ShotStrength = Cycle(settings.ShotStrength);
+                settings.ShotStrength = NextShotStrength(settings.ShotStrength);
             }
             else if (watch.ConsumeSetting("turn"))
             {
@@ -1109,6 +1185,7 @@ namespace KeshipinXr
                 if (screen == AppScreen.PrePlay)
                 {
                     menuTitle.text = settings.T("プレイ前設定", "Pre-play");
+                    WorldCanvasFactory.FitText(menuTitle, UiTokens.TitleSize);
                     menuButtons[0].SetText(settings.T("机を検出して置く", "Detect desk"));
                     menuButtons[1].SetText(settings.T("既定の位置に置く", "Use default position"));
                     menuButtons[3].SetText(settings.T("試合開始", "Start match"));
@@ -1147,7 +1224,7 @@ namespace KeshipinXr
             }
             else if (watch.ConsumeSetting("pin"))
             {
-                watch.TogglePin();
+                watch.OpenWindow.TogglePin();
                 audio.PlayUi(false);
                 return;
             }
@@ -1155,20 +1232,16 @@ namespace KeshipinXr
             {
                 boardLock.RelockClear();
                 ShowScreen(AppScreen.PrePlay);
-                watch.CloseSettings();
+                watch.CloseWindow();
             }
             else if (watch.ConsumeSetting("quit"))
             {
                 ShowScreen(AppScreen.MainMenu);
-                watch.CloseSettings();
+                watch.CloseWindow();
             }
             else if (watch.ConsumeSetting("close"))
             {
-                watch.CloseSettings();
-            }
-            else if (watch.ConsumeSetting("exit"))
-            {
-                AppExit.Quit();
+                watch.CloseWindow();
             }
             else if (watch.ConsumeSetting("home"))
             {
@@ -1242,7 +1315,7 @@ namespace KeshipinXr
             switch (phase)
             {
                 case MatchPhase.PlayerTurn:
-                    hudText.text = settings.T("あなたの番  ", "Your turn  ") + Seconds(turnTimer);
+                    hudText.text = settings.T("あなたの番  ", "Your turn  ") + settings.Seconds(turnTimer);
                     break;
                 case MatchPhase.CardTargeting:
                     hudText.text = settings.T("凍らせる場所を選ぶ", "Choose where to freeze");
@@ -1251,7 +1324,7 @@ namespace KeshipinXr
                     hudText.text = settings.T("止まるまで待つ", "Wait for it to stop");
                     break;
                 case MatchPhase.CpuTurn:
-                    hudText.text = settings.T("CPU の番  ", "CPU's turn  ") + Seconds(cpu.SecondsLeft);
+                    hudText.text = settings.T("CPU の番  ", "CPU's turn  ") + settings.Seconds(cpu.SecondsLeft);
                     break;
                 case MatchPhase.PlaceBoard:
                 case MatchPhase.PlaceObstacles:
@@ -1262,10 +1335,6 @@ namespace KeshipinXr
             }
         }
 
-        string Seconds(float left)
-        {
-            return Mathf.CeilToInt(Mathf.Max(0f, left)) + settings.T(" 秒", " s");
-        }
 
         void TickDesktopCamera()
         {
@@ -1370,7 +1439,7 @@ namespace KeshipinXr
             menuCanvas = WorldCanvasFactory.Create("MenuCanvas", null, new Vector2(MenuWidth, 600f), 1);
             menuGroup = menuCanvas.GetComponent<CanvasGroup>();
             menuPanel = WorldCanvasFactory.AddPanel(menuCanvas.transform, new Vector2(MenuWidth, 600f));
-            menuTitle = WorldCanvasFactory.AddLabel(menuCanvas.transform, "Title", new Vector2(MenuButtonWidth, 52f), Vector2.zero, UiTokens.TitleSize, TextAnchor.MiddleCenter, UiTokens.Label, true);
+            menuTitle = WorldCanvasFactory.AddTitle(menuCanvas.transform, MenuWidth - (UiTokens.HeaderHeight + UiTokens.Space8) * 2f);
             creditsSurface = WorldCanvasFactory.AddSurface(menuCanvas.transform, "CreditsSurface", new Vector2(MenuButtonWidth, 260f), Vector2.zero, UiGlassKind.Plain, UiShape.Squircle, new Color(0f, 0f, 0f, 0.45f), UiTokens.InnerCorner);
             creditsBody = WorldCanvasFactory.AddLabel(creditsSurface.transform, "CreditsBody", new Vector2(MenuButtonWidth - UiTokens.Space24 * 2f, 228f), Vector2.zero, UiTokens.BodySize, TextAnchor.MiddleLeft, UiTokens.Label);
             menuStatus = WorldCanvasFactory.AddLabel(menuCanvas.transform, "MenuStatus", new Vector2(MenuButtonWidth, 56f), Vector2.zero, UiTokens.CaptionSize + 2f, TextAnchor.MiddleCenter, UiTokens.SecondaryLabel);
@@ -1384,20 +1453,22 @@ namespace KeshipinXr
             hudCanvas = WorldCanvasFactory.Create("HudCanvas", null, HudSize);
             hudPanel = WorldCanvasFactory.AddPanel(hudCanvas.transform, HudSize);
             hudText = WorldCanvasFactory.AddLabel(hudCanvas.transform, "HudText", HudSize, Vector2.zero, UiTokens.HudSize, TextAnchor.MiddleCenter, UiTokens.Label, true);
-            menuPin = WorldButton.Create(menuCanvas.transform, "menuPin");
-            menuPin.Build("", new Vector2(72f, 56f), UiButtonRole.Secondary, UiShape.Squircle, UiGlassKind.Clear);
+            menuPin = PinLock.Create(menuCanvas.transform, "menuPin");
+            menuHome = WorldButton.CreateIcon(menuCanvas.transform, "menuHome", UiGlyph.Home);
         }
 
         void BuildObstacleEdit()
         {
-            obstacleEditCanvas = WorldCanvasFactory.Create("ObstacleEdit", null, new Vector2(360f, 80f), 3);
+            obstacleEditCanvas = WorldCanvasFactory.Create("ObstacleEdit", null, new Vector2(360f, 96f), 3);
             obstacleEditCanvas.transform.localScale = Vector3.one * 0.00045f;
             obstacleEditButtons = new WorldButton[3];
             var ids = new[] { "rotate", "kind", "delete" };
+            var glyphs = new[] { UiGlyph.Rotate, UiGlyph.Kind, UiGlyph.Trash };
             for (var i = 0; i < ids.Length; i++)
             {
                 obstacleEditButtons[i] = WorldButton.Create(obstacleEditCanvas.transform, ids[i]);
-                obstacleEditButtons[i].Build("", new Vector2(108f, 64f), i == 2 ? UiButtonRole.Destructive : UiButtonRole.Secondary, UiShape.Squircle, UiGlassKind.Regular);
+                obstacleEditButtons[i].Build("", new Vector2(108f, 88f), i == 2 ? UiButtonRole.Destructive : UiButtonRole.Secondary, UiShape.Squircle, UiGlassKind.Regular);
+                obstacleEditButtons[i].AddIconAboveLabel(glyphs[i]);
                 obstacleEditButtons[i].Rect.anchoredPosition = new Vector2((i - 1) * 116f, 0f);
             }
 
@@ -1413,13 +1484,16 @@ namespace KeshipinXr
             var status = menuStatus.gameObject.activeSelf;
             var creditHeight = creditsSurface.rectTransform.sizeDelta.y + UiTokens.Space16;
 
-            var height = UiTokens.Space32 * 2f + 52f + UiTokens.Space16
+            var height = UiTokens.HeaderHeight + UiTokens.Space16 + UiTokens.Space32
                 + count * UiTokens.ButtonHeight + (count - 1) * UiTokens.Space16
                 + (status ? 56f + UiTokens.Space8 : 0f) + (creditsOpen ? creditHeight : 0f);
             menuPanel.rectTransform.sizeDelta = new Vector2(MenuWidth, height);
-            var y = height * 0.5f - UiTokens.Space32;
-            menuTitle.rectTransform.anchoredPosition = new Vector2(0f, y - 26f);
-            y -= 52f + (status ? UiTokens.Space8 : UiTokens.Space16);
+            menuPin.Button.Rect.anchoredPosition = WorldCanvasFactory.HeaderSlot(menuPanel.rectTransform.sizeDelta, 1);
+            menuHome.Rect.anchoredPosition = WorldCanvasFactory.HeaderSlot(menuPanel.rectTransform.sizeDelta, -1);
+            menuHome.gameObject.SetActive(screen == AppScreen.MainMenu && !creditsOpen);
+            menuHome.SetReduceMotion(settings.ReduceEffects);
+            menuTitle.rectTransform.anchoredPosition = new Vector2(0f, menuPin.Button.Rect.anchoredPosition.y);
+            var y = height * 0.5f - UiTokens.HeaderHeight - (status ? UiTokens.Space8 : UiTokens.Space16);
             if (status)
             {
                 menuStatus.rectTransform.anchoredPosition = new Vector2(0f, y - 28f);
@@ -1443,12 +1517,7 @@ namespace KeshipinXr
                 }
 
                 var role = i == primary ? UiButtonRole.Primary : (creditsOpen || (screen != AppScreen.MainMenu && i == count - 1) ? UiButtonRole.Cancel : UiButtonRole.Secondary);
-                if (screen == AppScreen.MainMenu && !creditsOpen && i == 3)
-                {
-                    role = UiButtonRole.Destructive;
-                }
-
-                var kind = role == UiButtonRole.Primary ? UiGlassKind.Tinted : role == UiButtonRole.Cancel || role == UiButtonRole.Destructive ? UiGlassKind.Plain : UiGlassKind.Clear;
+                var kind = role == UiButtonRole.Primary ? UiGlassKind.Tinted : role == UiButtonRole.Cancel ? UiGlassKind.Plain : UiGlassKind.Clear;
                 menuButtons[i].Build(labels[i], new Vector2(MenuButtonWidth, UiTokens.ButtonHeight), role, UiShape.Squircle, kind);
                 menuButtons[i].Rect.anchoredPosition = new Vector2(0f, y - UiTokens.ButtonHeight * 0.5f);
                 menuButtons[i].SetReduceMotion(settings.ReduceEffects);
@@ -1456,18 +1525,9 @@ namespace KeshipinXr
                 y -= UiTokens.ButtonHeight + UiTokens.Space16;
             }
 
-            menuTitle.fontSize = UiTokens.Size(UiTokens.TitleSize);
+            WorldCanvasFactory.FitText(menuTitle, UiTokens.TitleSize);
             creditsBody.fontSize = UiTokens.Size(UiTokens.BodySize);
             menuStatus.fontSize = UiTokens.Size(UiTokens.CaptionSize + 2f);
-            menuPin.Rect.anchoredPosition = new Vector2(MenuWidth * 0.5f - 48f, menuPanel.rectTransform.sizeDelta.y * 0.5f - 36f);
-            RefreshMenuPin();
-        }
-
-        void RefreshMenuPin()
-        {
-            menuPin.SetText(menuPinned ? settings.T("追従", "Follow") : settings.T("固定", "Pin"));
-            menuPin.SetReduceMotion(settings.ReduceEffects);
-            menuPin.ApplyTextScale();
         }
 
         void SetMenuStatus(string text)
@@ -1493,6 +1553,7 @@ namespace KeshipinXr
                 return;
             }
 
+            menuPin.Show(menuPinned ? PinVisual.Pinned : PinVisual.Following, settings.ReduceEffects);
             if (!menuPinned)
             {
                 var head = viewCamera.transform;
@@ -1524,7 +1585,7 @@ namespace KeshipinXr
 
         void RefreshTextScale()
         {
-            menuTitle.fontSize = UiTokens.Size(UiTokens.TitleSize);
+            WorldCanvasFactory.FitText(menuTitle, UiTokens.TitleSize);
             creditsBody.fontSize = UiTokens.Size(UiTokens.BodySize);
             menuStatus.fontSize = UiTokens.Size(UiTokens.CaptionSize + 2f);
             hudText.fontSize = UiTokens.Size(UiTokens.HudSize);
@@ -1533,7 +1594,6 @@ namespace KeshipinXr
                 button.ApplyTextScale();
             }
 
-            menuPin.ApplyTextScale();
             if (obstacleEditButtons != null)
             {
                 foreach (var button in obstacleEditButtons)
@@ -1586,7 +1646,16 @@ namespace KeshipinXr
             }
         }
 
-        static float Cycle(float value)
+        /// <summary>0% to 100% in steps of 20%, then back to silence.</summary>
+        static float NextVolume(float value)
+        {
+            const int steps = 5;
+            var step = Mathf.FloorToInt(value * steps + 0.01f);
+            return (step + 1) % (steps + 1) / (float)steps;
+        }
+
+        /// <summary>20% to 100%. A shot always needs some strength, so there is no 0% step.</summary>
+        static float NextShotStrength(float value)
         {
             var next = value + 0.2f;
             return next > 1.01f ? 0.2f : next;
