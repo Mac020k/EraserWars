@@ -36,6 +36,7 @@ namespace KeshipinXr
         FeedbackDirector feedback;
         XrAudio audio;
         WristWatchController watch;
+        ViewStage viewStage;
         ARPlaneManager planeManager;
         Canvas menuCanvas;
         Canvas hudCanvas;
@@ -46,13 +47,16 @@ namespace KeshipinXr
         MatchPhase phase = MatchPhase.PlaceBoard;
         ObstacleKind nextObstacle = ObstacleKind.Book;
         DeskObstacleActor heldObstacle;
+        DeskObstacleActor selectedObstacle;
+        Canvas obstacleEditCanvas;
+        WorldButton[] obstacleEditButtons;
         float settleTimer;
         float turnTimer;
         int lastShotIndex;
         bool playerWon;
-        bool menuPlaced;
-        Vector3 menuPlacedFrom;
         float menuScale;
+        bool menuPinned;
+        WorldButton menuPin;
         bool creditsOpen;
         Text creditsBody;
         UiGlassGraphic creditsSurface;
@@ -67,6 +71,7 @@ namespace KeshipinXr
         public void Boot()
         {
             settings = XrSettings.Load();
+            UiTokens.TextScale = settings.TextScale;
             ShotPhysics.Configure();
             XrAndroidPermissions.RequestIfNeeded();
             BuildRig();
@@ -79,6 +84,7 @@ namespace KeshipinXr
             TickDesktopCamera();
             hands.Tick(boardLock.Frame, erasers);
             ice.Tick(Time.deltaTime);
+            viewStage.Follow(boardLock.Frame, settings.View);
             var held = !hands.UsingDesktopFallback && (hands.Right.Tracked ? hands.Right.Pinching : hands.Left.Pinching);
             pinchEdge = held && !pinchHeld;
             pinchHeld = held;
@@ -167,7 +173,10 @@ namespace KeshipinXr
             var watchGo = new GameObject("WristWatch");
             watch = watchGo.AddComponent<WristWatchController>();
             watch.Bind(settings, viewCamera);
+            viewStage = new GameObject("ViewStage").AddComponent<ViewStage>();
+            viewStage.Bind(viewCamera);
             BuildMenus();
+            BuildObstacleEdit();
             SpawnErasers();
         }
 
@@ -198,8 +207,13 @@ namespace KeshipinXr
             watch.SetInMatch(next == AppScreen.Play);
             if (next != AppScreen.Play)
             {
-                menuPlaced = false;
+                menuPinned = false;
                 menuAppear = 0f;
+            }
+
+            if (next != AppScreen.PrePlay)
+            {
+                ClearObstacleSelection();
             }
 
             CancelAim();
@@ -212,8 +226,8 @@ namespace KeshipinXr
                         settings.T("CPU 対戦を始める", "Start CPU match"),
                         settings.T("設定を開く", "Open settings"),
                         settings.T("クレジットを見る", "View credits"),
-                        "",
-                        "");
+                        settings.T("アプリを閉じる", "Close app"),
+                        settings.T("ホームへ戻る", "Home"));
                     HideMatch();
                     break;
                 case AppScreen.PrePlay:
@@ -290,6 +304,16 @@ namespace KeshipinXr
                 uiConsumed = true;
             }
 
+            menuPin.Poke(poke, pressed);
+            if (menuPin.ConsumePress())
+            {
+                uiConsumed = true;
+                audio.PlayMenuConfirm();
+                menuPinned = !menuPinned;
+                RefreshMenuPin();
+                return;
+            }
+
             for (var i = 0; i < menuButtons.Length; i++)
             {
                 if (!menuButtons[i].gameObject.activeSelf)
@@ -333,6 +357,14 @@ namespace KeshipinXr
                     else if (index == 2)
                     {
                         ShowCredits();
+                    }
+                    else if (index == 3)
+                    {
+                        AppExit.Quit();
+                    }
+                    else if (index == 4)
+                    {
+                        AppExit.GoHome();
                     }
 
                     break;
@@ -394,7 +426,7 @@ namespace KeshipinXr
         void OnBoardPlaced()
         {
             phase = MatchPhase.PlaceBoard;
-            menuPlaced = false;
+            menuPinned = false;
             menuAppear = 0f;
             ClearObstacles();
             SetMenuStatus(settings.T("盤面を置きました。", "Board placed."));
@@ -457,9 +489,9 @@ namespace KeshipinXr
                 PlaceErasers();
             }
 
-            if (phase == MatchPhase.PlaceObstacles && boardLock.Frame.Locked)
+            if (boardLock.Frame.Locked)
             {
-                TickObstaclePlacement();
+                TickObstacleEdit();
             }
         }
 
@@ -743,6 +775,7 @@ namespace KeshipinXr
             actor.Build(kind);
             actor.transform.SetParent(boardLock.Root, true);
             actor.Place(boardLock.Frame.ToWorld(new Vector3(local.x, ObstacleHeight(kind), local.z)), boardLock.Frame.Rotation);
+            actor.ApplyLook(settings.View);
             obstacles.Add(actor);
             return actor;
         }
@@ -756,35 +789,42 @@ namespace KeshipinXr
 
             obstacles.Clear();
             heldObstacle = null;
+            ClearObstacleSelection();
             nextObstacle = ObstacleKind.Book;
         }
 
-        void TickObstaclePlacement()
+        void TickObstacleEdit()
         {
-            var point = PointerOnDesk();
-            var local = boardLock.Frame.ToLocal(point);
-            if (!boardLock.Frame.ContainsLocal(local, 0.02f))
+            TickObstacleEditButtons();
+            if (uiConsumed)
             {
                 return;
             }
 
-            if (PointerPressed())
+            var point = PointerOnDesk();
+            var local = boardLock.Frame.ToLocal(point);
+            var onBoard = boardLock.Frame.ContainsLocal(local, 0.02f);
+            if (PointerPressed() && onBoard)
             {
-                heldObstacle = FindObstacle(point);
-                if (heldObstacle != null)
+                var found = FindObstacle(point);
+                if (found != null)
                 {
-                    heldObstacle.BeginHold();
+                    selectedObstacle = found;
+                    heldObstacle = found;
+                    found.BeginHold();
+                    RefreshObstacleEdit();
                 }
-                else
+                else if (phase == MatchPhase.PlaceObstacles)
                 {
                     var actor = AddObstacle(nextObstacle, local);
-                    var world = actor.transform.position;
+                    selectedObstacle = actor;
+                    RefreshObstacleEdit();
                     feedback.Play(new FeedbackEvent
                     {
                         Kind = FeedbackKind.Place,
                         Tier = FeedbackTier.Small,
                         Strength01 = 0.2f,
-                        WorldPoint = world,
+                        WorldPoint = actor.transform.position,
                         WorldNormal = Vector3.up,
                         Material = HitMaterial.Book,
                         Target = actor.transform
@@ -792,17 +832,115 @@ namespace KeshipinXr
                     nextObstacle = NextObstacle(nextObstacle);
                     ShowNextObstacle();
                 }
+                else
+                {
+                    ClearObstacleSelection();
+                }
             }
 
-            if (heldObstacle != null && PointerHeld())
+            if (heldObstacle != null && PointerHeld() && onBoard)
             {
                 heldObstacle.HoldAt(boardLock.Frame.ToWorld(new Vector3(local.x, ObstacleHeight(heldObstacle.Kind), local.z)));
             }
-            else if (heldObstacle != null)
+            else if (heldObstacle != null && !PointerHeld())
             {
                 heldObstacle.EndHold();
                 heldObstacle = null;
             }
+
+            RefreshObstacleEdit();
+        }
+
+        void TickObstacleEditButtons()
+        {
+            if (selectedObstacle == null || obstacleEditCanvas == null || !obstacleEditCanvas.gameObject.activeSelf)
+            {
+                return;
+            }
+
+            var poke = hands.UsingDesktopFallback
+                ? WorldCanvasFactory.DesktopPoke(viewCamera, obstacleEditCanvas.transform)
+                : (hands.Right.Tracked ? hands.Right.IndexTip.position : hands.Left.IndexTip.position);
+            var pressed = PointerPressed();
+            foreach (var button in obstacleEditButtons)
+            {
+                button.Poke(poke, pressed);
+                if (!button.ConsumePress())
+                {
+                    continue;
+                }
+
+                uiConsumed = true;
+                audio.PlayMenuConfirm();
+                HandleObstacleEdit(button.Id);
+                return;
+            }
+        }
+
+        void HandleObstacleEdit(string id)
+        {
+            if (selectedObstacle == null)
+            {
+                return;
+            }
+
+            switch (id)
+            {
+                case "rotate":
+                    selectedObstacle.RotateOn(boardLock.Frame, 15f);
+                    break;
+                case "kind":
+                    ReplaceSelected(NextObstacle(selectedObstacle.Kind));
+                    break;
+                case "delete":
+                    obstacles.Remove(selectedObstacle);
+                    Destroy(selectedObstacle.gameObject);
+                    ClearObstacleSelection();
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(id), id, null);
+            }
+        }
+
+        void ReplaceSelected(ObstacleKind kind)
+        {
+            var local = boardLock.Frame.ToLocal(selectedObstacle.transform.position);
+            var rotation = selectedObstacle.transform.rotation;
+            obstacles.Remove(selectedObstacle);
+            Destroy(selectedObstacle.gameObject);
+            var actor = AddObstacle(kind, local);
+            actor.transform.rotation = rotation;
+            selectedObstacle = actor;
+        }
+
+        void ClearObstacleSelection()
+        {
+            selectedObstacle = null;
+            if (obstacleEditCanvas != null)
+            {
+                obstacleEditCanvas.gameObject.SetActive(false);
+            }
+        }
+
+        void RefreshObstacleEdit()
+        {
+            if (obstacleEditCanvas == null)
+            {
+                return;
+            }
+
+            if (selectedObstacle == null || screen != AppScreen.PrePlay)
+            {
+                obstacleEditCanvas.gameObject.SetActive(false);
+                return;
+            }
+
+            obstacleEditCanvas.gameObject.SetActive(true);
+            var position = selectedObstacle.transform.position + boardLock.Frame.Up * 0.12f + (viewCamera.transform.position - selectedObstacle.transform.position).normalized * 0.04f;
+            obstacleEditCanvas.transform.SetPositionAndRotation(position, Quaternion.LookRotation(position - viewCamera.transform.position, viewCamera.transform.up));
+            obstacleEditButtons[0].SetText(settings.T("回転", "Rotate"));
+            obstacleEditButtons[1].SetText(settings.T("種類", "Type"));
+            obstacleEditButtons[2].SetText(settings.T("消す", "Delete"));
         }
 
         void CheckFalls()
@@ -925,7 +1063,14 @@ namespace KeshipinXr
                 audio.PlayUi(watch.State == WatchUiState.SettingsOpen);
             }
 
-            menuCanvas.gameObject.SetActive(screen != AppScreen.Play && watch.State != WatchUiState.SettingsOpen);
+            var menuVisible = screen != AppScreen.Play && watch.State != WatchUiState.SettingsOpen;
+            if (menuVisible && !menuCanvas.gameObject.activeSelf)
+            {
+                menuPinned = false;
+                menuAppear = 0f;
+            }
+
+            menuCanvas.gameObject.SetActive(menuVisible);
             hudCanvas.gameObject.SetActive(screen == AppScreen.Play && watch.State != WatchUiState.SettingsOpen);
             if (watch.State != WatchUiState.SettingsOpen)
             {
@@ -989,6 +1134,23 @@ namespace KeshipinXr
             {
                 settings.WatchOnLeft = !settings.WatchOnLeft;
             }
+            else if (watch.ConsumeSetting("text"))
+            {
+                settings.TextScale = NextTextScale(settings.TextScale);
+                UiTokens.TextScale = settings.TextScale;
+                RefreshTextScale();
+            }
+            else if (watch.ConsumeSetting("view"))
+            {
+                settings.View = NextView(settings.View);
+                ApplyObstacleLooks();
+            }
+            else if (watch.ConsumeSetting("pin"))
+            {
+                watch.TogglePin();
+                audio.PlayUi(false);
+                return;
+            }
             else if (watch.ConsumeSetting("board"))
             {
                 boardLock.RelockClear();
@@ -1003,6 +1165,14 @@ namespace KeshipinXr
             else if (watch.ConsumeSetting("close"))
             {
                 watch.CloseSettings();
+            }
+            else if (watch.ConsumeSetting("exit"))
+            {
+                AppExit.Quit();
+            }
+            else if (watch.ConsumeSetting("home"))
+            {
+                AppExit.GoHome();
             }
             else
             {
@@ -1214,6 +1384,24 @@ namespace KeshipinXr
             hudCanvas = WorldCanvasFactory.Create("HudCanvas", null, HudSize);
             hudPanel = WorldCanvasFactory.AddPanel(hudCanvas.transform, HudSize);
             hudText = WorldCanvasFactory.AddLabel(hudCanvas.transform, "HudText", HudSize, Vector2.zero, UiTokens.HudSize, TextAnchor.MiddleCenter, UiTokens.Label, true);
+            menuPin = WorldButton.Create(menuCanvas.transform, "menuPin");
+            menuPin.Build("", new Vector2(72f, 56f), UiButtonRole.Secondary, UiShape.Squircle, UiGlassKind.Clear);
+        }
+
+        void BuildObstacleEdit()
+        {
+            obstacleEditCanvas = WorldCanvasFactory.Create("ObstacleEdit", null, new Vector2(360f, 80f), 3);
+            obstacleEditCanvas.transform.localScale = Vector3.one * 0.00045f;
+            obstacleEditButtons = new WorldButton[3];
+            var ids = new[] { "rotate", "kind", "delete" };
+            for (var i = 0; i < ids.Length; i++)
+            {
+                obstacleEditButtons[i] = WorldButton.Create(obstacleEditCanvas.transform, ids[i]);
+                obstacleEditButtons[i].Build("", new Vector2(108f, 64f), i == 2 ? UiButtonRole.Destructive : UiButtonRole.Secondary, UiShape.Squircle, UiGlassKind.Regular);
+                obstacleEditButtons[i].Rect.anchoredPosition = new Vector2((i - 1) * 116f, 0f);
+            }
+
+            obstacleEditCanvas.gameObject.SetActive(false);
         }
 
         void SetMenu(string title, string a, string b, string c, string d, string e)
@@ -1255,12 +1443,31 @@ namespace KeshipinXr
                 }
 
                 var role = i == primary ? UiButtonRole.Primary : (creditsOpen || (screen != AppScreen.MainMenu && i == count - 1) ? UiButtonRole.Cancel : UiButtonRole.Secondary);
-                var kind = role == UiButtonRole.Primary ? UiGlassKind.Tinted : role == UiButtonRole.Cancel ? UiGlassKind.Plain : UiGlassKind.Clear;
+                if (screen == AppScreen.MainMenu && !creditsOpen && i == 3)
+                {
+                    role = UiButtonRole.Destructive;
+                }
+
+                var kind = role == UiButtonRole.Primary ? UiGlassKind.Tinted : role == UiButtonRole.Cancel || role == UiButtonRole.Destructive ? UiGlassKind.Plain : UiGlassKind.Clear;
                 menuButtons[i].Build(labels[i], new Vector2(MenuButtonWidth, UiTokens.ButtonHeight), role, UiShape.Squircle, kind);
                 menuButtons[i].Rect.anchoredPosition = new Vector2(0f, y - UiTokens.ButtonHeight * 0.5f);
                 menuButtons[i].SetReduceMotion(settings.ReduceEffects);
+                menuButtons[i].ApplyTextScale();
                 y -= UiTokens.ButtonHeight + UiTokens.Space16;
             }
+
+            menuTitle.fontSize = UiTokens.Size(UiTokens.TitleSize);
+            creditsBody.fontSize = UiTokens.Size(UiTokens.BodySize);
+            menuStatus.fontSize = UiTokens.Size(UiTokens.CaptionSize + 2f);
+            menuPin.Rect.anchoredPosition = new Vector2(MenuWidth * 0.5f - 48f, menuPanel.rectTransform.sizeDelta.y * 0.5f - 36f);
+            RefreshMenuPin();
+        }
+
+        void RefreshMenuPin()
+        {
+            menuPin.SetText(menuPinned ? settings.T("追従", "Follow") : settings.T("固定", "Pin"));
+            menuPin.SetReduceMotion(settings.ReduceEffects);
+            menuPin.ApplyTextScale();
         }
 
         void SetMenuStatus(string text)
@@ -1286,7 +1493,7 @@ namespace KeshipinXr
                 return;
             }
 
-            if (!menuPlaced)
+            if (!menuPinned)
             {
                 var head = viewCamera.transform;
                 var pose = WorldCanvasFactory.InFrontOf(head, 0.4f);
@@ -1305,12 +1512,6 @@ namespace KeshipinXr
                 }
 
                 menuCanvas.transform.SetPositionAndRotation(pose.position, pose.rotation);
-                menuPlaced = true;
-                menuPlacedFrom = head.position;
-            }
-            else if (Vector3.Distance(menuPlacedFrom, viewCamera.transform.position) > 1.5f)
-            {
-                menuPlaced = false;
             }
 
             menuAppear = Mathf.MoveTowards(menuAppear, 1f, Time.unscaledDeltaTime / 0.18f);
@@ -1319,6 +1520,70 @@ namespace KeshipinXr
             menuGroup.alpha = ease;
             menuCanvas.transform.localScale = Vector3.one * menuScale * (motion ? Mathf.Lerp(0.96f, 1f, ease) : 1f);
             menuPanel.SetLens(motion ? Mathf.Lerp(2f, 1f, ease) : 1f);
+        }
+
+        void RefreshTextScale()
+        {
+            menuTitle.fontSize = UiTokens.Size(UiTokens.TitleSize);
+            creditsBody.fontSize = UiTokens.Size(UiTokens.BodySize);
+            menuStatus.fontSize = UiTokens.Size(UiTokens.CaptionSize + 2f);
+            hudText.fontSize = UiTokens.Size(UiTokens.HudSize);
+            foreach (var button in menuButtons)
+            {
+                button.ApplyTextScale();
+            }
+
+            menuPin.ApplyTextScale();
+            if (obstacleEditButtons != null)
+            {
+                foreach (var button in obstacleEditButtons)
+                {
+                    button.ApplyTextScale();
+                }
+            }
+        }
+
+        void ApplyObstacleLooks()
+        {
+            for (var i = 0; i < obstacles.Count; i++)
+            {
+                obstacles[i].ApplyLook(settings.View);
+            }
+        }
+
+        static float NextTextScale(float value)
+        {
+            if (value < 0.9f)
+            {
+                return 1f;
+            }
+
+            if (value < 1.05f)
+            {
+                return 1.15f;
+            }
+
+            if (value < 1.25f)
+            {
+                return 1.3f;
+            }
+
+            return 0.85f;
+        }
+
+        static ViewMode NextView(ViewMode view)
+        {
+            switch (view)
+            {
+                case ViewMode.Passthrough:
+                    return ViewMode.DeskTexture;
+                case ViewMode.DeskTexture:
+                    return ViewMode.FullVr;
+                case ViewMode.FullVr:
+                    return ViewMode.Passthrough;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(view), view, null);
+            }
         }
 
         static float Cycle(float value)

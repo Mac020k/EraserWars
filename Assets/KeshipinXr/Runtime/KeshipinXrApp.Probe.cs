@@ -24,6 +24,12 @@ namespace KeshipinXr
             File.WriteAllText(ProbeFolder + "/report.txt", "");
             probeTarget = new RenderTexture(1280, 720, 24);
             viewCamera.targetTexture = probeTarget;
+            var poseDriver = viewCamera.GetComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>();
+            if (poseDriver != null)
+            {
+                poseDriver.enabled = false;
+            }
+
             hands.Probe = new HandPoseReader.ProbeInput();
             settings.MasterVolume = 1f;
             settings.ReduceEffects = false;
@@ -44,10 +50,19 @@ namespace KeshipinXr
             var menuPose = menuCanvas.transform.position;
             viewCamera.transform.position += Vector3.right * 0.05f;
             yield return null;
-            Check("menu stays fixed in space", menuCanvas.transform.position == menuPose);
-            viewCamera.transform.position -= Vector3.right * 0.05f;
+            Check("menu follows the head until it is pinned", Vector3.Distance(menuCanvas.transform.position, menuPose) > 0.02f);
+            yield return Press(menuPin);
+            menuPose = menuCanvas.transform.position;
+            viewCamera.transform.position += Vector3.right * 0.05f;
+            yield return null;
+            Check("pinned menu stays in space", menuCanvas.transform.position == menuPose);
+            viewCamera.transform.position -= Vector3.right * 0.1f;
+            yield return Press(menuPin);
             Check("one primary action", Primaries() == 1);
+            Check("start screen can close the app and return home", menuButtons[3].gameObject.activeSelf && menuButtons[4].gameObject.activeSelf);
             Check("watch face is circular", watch.Find("face").Glass.Shape == UiShape.Circle);
+            Check("watch has a strap", watch.transform.Find("WatchBody") != null && HasNamedChild(watch.transform, "StrapA0"));
+            Check("watch face shows a settings gear", watch.Find("face").transform.Find("GearMark") != null);
             Capture("01-menu");
             viewCamera.backgroundColor = new Color(0.86f, 0.74f, 0.58f);
             Capture("02-menu-bright");
@@ -60,8 +75,28 @@ namespace KeshipinXr
 
             yield return Press(watch.Find("face"));
             Check("watch face opens settings", watch.State == WatchUiState.SettingsOpen && !menuCanvas.gameObject.activeSelf);
+            Check("settings open in follow mode", !watch.SettingsPinned);
+            var settingsPose = watch.SettingsRoot.position;
+            viewCamera.transform.position += Vector3.right * 0.05f;
+            yield return null;
+            Check("settings follow the head until pinned", Vector3.Distance(watch.SettingsRoot.position, settingsPose) > 0.02f);
+            yield return Press(watch.Find("pin"));
+            settingsPose = watch.SettingsRoot.position;
+            viewCamera.transform.position += Vector3.right * 0.05f;
+            yield return null;
+            Check("pinned settings stay in space", watch.SettingsPinned && watch.SettingsRoot.position == settingsPose);
+            viewCamera.transform.position -= Vector3.right * 0.1f;
             yield return Press(watch.Find("master"));
             Check("one press changes volume once", Mathf.Approximately(settings.MasterVolume, 0.2f));
+            Check("volume is shown as a percent", watch.Find("master").Value == "20%");
+            yield return Press(watch.Find("text"));
+            Check("text size can change", settings.TextScale > 1.01f);
+            yield return Press(watch.Find("view"));
+            Check("view mode can leave passthrough", settings.View == ViewMode.DeskTexture);
+            settings.View = ViewMode.Passthrough;
+            settings.TextScale = 1f;
+            UiTokens.TextScale = 1f;
+            Check("settings can close the app and return home", watch.Find("exit").gameObject.activeSelf && watch.Find("home").gameObject.activeSelf);
             yield return Press(watch.Find("fx"));
             yield return Press(watch.Find("flash"));
             Capture("04-settings");
@@ -91,7 +126,20 @@ namespace KeshipinXr
             }
 
             Check("four obstacles placed", obstacles.Count == 4 && phase == MatchPhase.PlaceObstacles);
+            var edited = obstacles[0];
+            var yaw = edited.transform.rotation;
+            hands.Probe.Point = edited.transform.position;
+            WristWatchController.ProbePress = true;
+            yield return Settle();
+            Check("an obstacle can be selected before the match", selectedObstacle == edited && obstacleEditCanvas.gameObject.activeSelf);
             Capture("05-preplay");
+            yield return Press(obstacleEditButtons[0]);
+            Check("a selected obstacle can rotate", Quaternion.Angle(yaw, obstacles[0].transform.rotation) > 10f);
+            var kind = selectedObstacle.Kind;
+            yield return Press(obstacleEditButtons[1]);
+            Check("a selected obstacle can change type", selectedObstacle != null && selectedObstacle.Kind != kind);
+            yield return Press(obstacleEditButtons[2]);
+            Check("a selected obstacle can be deleted", obstacles.Count == 3);
 
             yield return Press(menuButtons[3]);
             Check("match starts after toggling effect settings", screen == AppScreen.Play);
@@ -171,7 +219,7 @@ namespace KeshipinXr
             BeginPlayer();
             PlaceErasers();
             yield return Press(watch.Find("face"));
-            Check("quit is offered in a match", watch.Find("quit").gameObject.activeSelf);
+            Check("quit is offered in a match", watch.State == WatchUiState.SettingsOpen && watch.Find("quit").gameObject.activeSelf);
             Capture("11-settings-match");
             yield return Press(watch.Find("close"));
             EditorKnockCpuOff();
@@ -246,6 +294,20 @@ namespace KeshipinXr
             yield return new WaitForSeconds(1f);
             Check("10 s of repeated hits settle", target.Visual.localScale == Vector3.one && !target.Flashing && !target.InHitstop && feedback.ActiveEffects == 0);
             Destroy(target.gameObject);
+        }
+
+        static bool HasNamedChild(Transform root, string name)
+        {
+            var children = root.GetComponentsInChildren<Transform>(true);
+            for (var i = 0; i < children.Length; i++)
+            {
+                if (children[i].name == name)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         int Primaries()

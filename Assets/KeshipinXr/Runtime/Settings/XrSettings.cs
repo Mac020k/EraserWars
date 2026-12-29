@@ -16,10 +16,24 @@ namespace KeshipinXr
         public bool ReduceEffects;
         public bool ReduceFlash;
         public bool WatchOnLeft = true;
+        public float TextScale = 1f;
+        public ViewMode View = ViewMode.Passthrough;
 
         public static XrSettings Load()
         {
-            var settings = new XrSettings
+            var view = (ViewMode)PlayerPrefs.GetInt(Prefix + "View", 0);
+            switch (view)
+            {
+                case ViewMode.Passthrough:
+                case ViewMode.DeskTexture:
+                case ViewMode.FullVr:
+                    break;
+                default:
+                    view = ViewMode.Passthrough;
+                    break;
+            }
+
+            return new XrSettings
             {
                 MasterVolume = PlayerPrefs.GetFloat(Prefix + "Master", 1f),
                 BgmVolume = PlayerPrefs.GetFloat(Prefix + "Bgm", 0.7f),
@@ -30,9 +44,10 @@ namespace KeshipinXr
                 Japanese = PlayerPrefs.GetInt(Prefix + "Ja", 1) == 1,
                 ReduceEffects = PlayerPrefs.GetInt(Prefix + "ReduceFx", 0) == 1,
                 ReduceFlash = PlayerPrefs.GetInt(Prefix + "ReduceFlash", 0) == 1,
-                WatchOnLeft = PlayerPrefs.GetInt(Prefix + "WatchLeft", 1) == 1
+                WatchOnLeft = PlayerPrefs.GetInt(Prefix + "WatchLeft", 1) == 1,
+                TextScale = Mathf.Clamp(PlayerPrefs.GetFloat(Prefix + "Text", 1f), 0.8f, 1.35f),
+                View = view
             };
-            return settings;
         }
 
         public void Save()
@@ -47,6 +62,8 @@ namespace KeshipinXr
             PlayerPrefs.SetInt(Prefix + "ReduceFx", ReduceEffects ? 1 : 0);
             PlayerPrefs.SetInt(Prefix + "ReduceFlash", ReduceFlash ? 1 : 0);
             PlayerPrefs.SetInt(Prefix + "WatchLeft", WatchOnLeft ? 1 : 0);
+            PlayerPrefs.SetFloat(Prefix + "Text", TextScale);
+            PlayerPrefs.SetInt(Prefix + "View", (int)View);
             PlayerPrefs.Save();
         }
 

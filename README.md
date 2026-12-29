@@ -105,11 +105,17 @@ blender -b -P tools/export_game_meshes.py -- Assets/KeshipinXr/Resources/Keshipi
 
 `BoardSurface.shader` draws the models without scene lights, including the cyan hologram obstacles and cracked ice.
 The ruler and cup use the same hologram style as the book and pencil case.
+The default view keeps the real desk visible and draws obstacles as holograms.
+Settings can switch to a wood-textured desk with solid tabletop objects, or to a full VR room.
 
 Menus, settings, the watch, the Ice Field card, and the turn HUD share the widgets in `Runtime/Ui/`.
 `UiGlass.shader` draws squircle, capsule, and circle glass surfaces.
-The menus stay fixed in space, and each screen highlights at most one primary action.
+Windows appear in front of the head and follow it until the pin button in the top-right corner locks them in place.
+Each screen highlights at most one primary action.
+The start screen and the watch settings can close the app or return to the OS home screen.
 Text uses Zen Kaku Gothic New, whose license is in `Resources/KeshipinXr/Fonts/OFL.txt`.
+Volume rows show a percent. Text size is a setting.
+Before the match starts, a placed obstacle can be moved, rotated, changed to another type, or deleted.
 
 ## Verify in the Editor
 
@@ -129,6 +135,8 @@ Regenerate them with:
 ```powershell
 python tools/generate_sfx.py
 ```
+
+Menu and match music are original 16-second loops in C major and D major, with soft chords and plucked pentatonic notes.
 
 ## PC game
 

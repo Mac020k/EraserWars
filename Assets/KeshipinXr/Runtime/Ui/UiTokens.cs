@@ -55,6 +55,13 @@ namespace KeshipinXr
         public static Color Label => new Color(1f, 1f, 1f, 1f);
         public static Color SecondaryLabel => new Color(0.82f, 0.86f, 0.90f, 1f);
 
+        public static float TextScale = 1f;
+
+        public static int Size(float size)
+        {
+            return Mathf.Max(12, Mathf.RoundToInt(size * TextScale));
+        }
+
         public static float Rim(UiGlassKind kind)
         {
             switch (kind)

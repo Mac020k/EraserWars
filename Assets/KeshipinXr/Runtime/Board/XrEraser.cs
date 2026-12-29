@@ -365,6 +365,47 @@ namespace KeshipinXr
             }
         }
 
+        public static void PaintWatch(GameObject model)
+        {
+            var metal = CreateLit(new Color(0.42f, 0.45f, 0.5f));
+            var strap = CreateLit(new Color(0.28f, 0.2f, 0.14f));
+            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+            {
+                var name = renderer.gameObject.name;
+                var band = name.StartsWith("Strap") || name.StartsWith("Buckle");
+                renderer.sharedMaterial = band ? strap : metal;
+            }
+        }
+
+        public static void PaintSolidObstacle(GameObject model, ObstacleKind kind)
+        {
+            var body = CreateLit(SolidColor(kind));
+            var edge = CreateLit(new Color(0.28f, 0.22f, 0.16f));
+            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+            {
+                var wire = renderer.gameObject.name.StartsWith("Wire") || renderer.gameObject.name.StartsWith("Tick")
+                    || (renderer.transform.parent != null && renderer.transform.parent.name == "Wire");
+                renderer.sharedMaterial = wire ? edge : body;
+            }
+        }
+
+        static Color SolidColor(ObstacleKind kind)
+        {
+            switch (kind)
+            {
+                case ObstacleKind.Book:
+                    return new Color(0.86f, 0.78f, 0.58f);
+                case ObstacleKind.PencilCase:
+                    return new Color(0.28f, 0.46f, 0.72f);
+                case ObstacleKind.Ruler:
+                    return new Color(0.78f, 0.62f, 0.32f);
+                case ObstacleKind.Cup:
+                    return new Color(0.92f, 0.93f, 0.95f);
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(kind), kind, null);
+            }
+        }
+
         public static void PaintAll(GameObject model, Material material)
         {
             foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))

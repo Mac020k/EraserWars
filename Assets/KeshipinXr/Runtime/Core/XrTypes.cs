@@ -75,6 +75,13 @@ namespace KeshipinXr
         Large = 2
     }
 
+    public enum ViewMode
+    {
+        Passthrough = 0,
+        DeskTexture = 1,
+        FullVr = 2
+    }
+
     public enum HitMaterial
     {
         Eraser = 0,

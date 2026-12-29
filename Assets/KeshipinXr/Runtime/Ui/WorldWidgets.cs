@@ -17,6 +17,8 @@ namespace KeshipinXr
 
         Text label;
         Text valueLabel;
+        float labelBase = UiTokens.ButtonText;
+        float valueBase = UiTokens.BodySize;
         UiGlassGraphic glass;
         UiGlassGraphic toggleTrack;
         UiGlassGraphic toggleKnob;
@@ -60,7 +62,8 @@ namespace KeshipinXr
             Rect.sizeDelta = size;
             SetFill(UiGlassKind.Plain, UiShape.Squircle, Color.clear);
             label.alignment = TextAnchor.MiddleLeft;
-            label.fontSize = Mathf.RoundToInt(UiTokens.BodySize);
+            labelBase = UiTokens.BodySize;
+            label.fontSize = UiTokens.Size(UiTokens.BodySize);
             label.color = role == UiButtonRole.Destructive ? UiTokens.DestructiveLabel : UiTokens.Label;
             Stretch(label.rectTransform, 0f, 1f, UiTokens.Space16, UiTokens.Space16);
             valueLabel = WorldCanvasFactory.AddLabel(transform, "Value", Vector2.zero, Vector2.zero, UiTokens.BodySize, TextAnchor.MiddleRight, UiTokens.SecondaryLabel);
@@ -72,7 +75,8 @@ namespace KeshipinXr
             toggleTrack = WorldCanvasFactory.AddSurface(transform, "Toggle", new Vector2(68f, 38f), new Vector2(Rect.sizeDelta.x * 0.5f - UiTokens.Space16 - 34f, 0f), UiGlassKind.Plain, UiShape.Capsule, Color.white);
             toggleKnob = WorldCanvasFactory.AddSurface(toggleTrack.transform, "Knob", new Vector2(30f, 30f), Vector2.zero, UiGlassKind.Plain, UiShape.Circle, Color.white);
             Stretch(valueLabel.rectTransform, 0.3f, 1f, 0f, UiTokens.Space24 + 68f);
-            valueLabel.fontSize = Mathf.RoundToInt(UiTokens.CaptionSize);
+            valueBase = UiTokens.CaptionSize;
+            valueLabel.fontSize = UiTokens.Size(UiTokens.CaptionSize);
         }
 
         public void SetToggle(bool on)
@@ -111,8 +115,20 @@ namespace KeshipinXr
 
         public void SetFontSize(int size)
         {
-            label.fontSize = size;
+            labelBase = size;
+            label.fontSize = UiTokens.Size(size);
         }
+
+        public void ApplyTextScale()
+        {
+            label.fontSize = UiTokens.Size(labelBase);
+            if (valueLabel != null)
+            {
+                valueLabel.fontSize = UiTokens.Size(valueBase);
+            }
+        }
+
+        public string Value => valueLabel != null ? valueLabel.text : "";
 
         public void SetValue(string value)
         {
@@ -234,7 +250,7 @@ namespace KeshipinXr
             var text = go.AddComponent<Text>();
             text.font = UiFont(heavy);
             text.alignment = align;
-            text.fontSize = Mathf.RoundToInt(fontSize);
+            text.fontSize = UiTokens.Size(fontSize);
             text.color = color;
             text.raycastTarget = false;
             text.horizontalOverflow = HorizontalWrapMode.Wrap;

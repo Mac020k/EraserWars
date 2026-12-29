@@ -10,6 +10,8 @@ namespace KeshipinXr
         public bool Held { get; private set; }
 
         Transform visual;
+        GameObject model;
+        PrimitiveType primitive;
         Vector3 restScale;
         Rigidbody body;
         float squashUntil;
@@ -23,28 +25,28 @@ namespace KeshipinXr
             var collider = gameObject.AddComponent<BoxCollider>();
             Vector3 size;
             string modelName;
-            PrimitiveType primitive;
+            PrimitiveType shape;
             switch (kind)
             {
                 case ObstacleKind.Book:
                     size = new Vector3(0.12f, 0.025f, 0.085f);
                     modelName = XrVisuals.Book;
-                    primitive = PrimitiveType.Cube;
+                    shape = PrimitiveType.Cube;
                     break;
                 case ObstacleKind.PencilCase:
                     size = new Vector3(0.09f, 0.028f, 0.035f);
                     modelName = XrVisuals.PencilCase;
-                    primitive = PrimitiveType.Cube;
+                    shape = PrimitiveType.Cube;
                     break;
                 case ObstacleKind.Ruler:
                     size = new Vector3(0.16f, 0.006f, 0.022f);
                     modelName = XrVisuals.Ruler;
-                    primitive = PrimitiveType.Cube;
+                    shape = PrimitiveType.Cube;
                     break;
                 case ObstacleKind.Cup:
                     size = new Vector3(0.04f, 0.05f, 0.04f);
                     modelName = XrVisuals.Cup;
-                    primitive = PrimitiveType.Cylinder;
+                    shape = PrimitiveType.Cylinder;
                     break;
                 default:
                     throw new System.ArgumentOutOfRangeException(nameof(kind), kind, null);
@@ -55,11 +57,11 @@ namespace KeshipinXr
             collider.center = new Vector3(0f, (wall - size.y) * 0.5f, 0f);
             collider.contactOffset = 0.001f;
             collider.sharedMaterial = ShotPhysics.ObstacleMaterial;
-            var model = XrVisuals.Instantiate(modelName, transform);
+            primitive = shape;
+            model = XrVisuals.Instantiate(modelName, transform);
             if (model != null)
             {
                 visual = model.transform;
-                XrMaterials.PaintHologram(model, XrPalette.GhostCyan);
             }
             else
             {
@@ -70,11 +72,42 @@ namespace KeshipinXr
                     ? new Vector3(size.x, size.y * 0.5f, size.z)
                     : size;
                 Destroy(visualGo.GetComponent<Collider>());
-                visualGo.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateGhost(XrPalette.GhostCyan);
                 visual = visualGo.transform;
             }
 
             restScale = visual.localScale;
+            ApplyLook(ViewMode.Passthrough);
+        }
+
+        public void ApplyLook(ViewMode mode)
+        {
+            if (visual == null)
+            {
+                return;
+            }
+
+            if (model != null)
+            {
+                if (mode == ViewMode.Passthrough)
+                {
+                    XrMaterials.PaintHologram(model, XrPalette.GhostCyan);
+                }
+                else
+                {
+                    XrMaterials.PaintSolidObstacle(model, Kind);
+                }
+
+                return;
+            }
+
+            visual.GetComponent<Renderer>().sharedMaterial = mode == ViewMode.Passthrough
+                ? XrMaterials.CreateGhost(XrPalette.GhostCyan)
+                : XrMaterials.CreateLit(new Color(0.86f, 0.78f, 0.58f));
+        }
+
+        public void RotateOn(BoardFrame board, float degrees)
+        {
+            transform.rotation = Quaternion.AngleAxis(degrees, board.Up) * transform.rotation;
         }
 
         public void Place(Vector3 world, Quaternion rotation)
