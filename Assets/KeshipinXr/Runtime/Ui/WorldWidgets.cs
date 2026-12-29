@@ -1,116 +1,284 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace KeshipinXr
 {
     public sealed class WorldButton : MonoBehaviour
     {
+        const float PokeDepthMeters = 0.04f;
+
         public string Id;
-        public bool PressedThisFrame { get; private set; }
+        public bool Hovered { get; private set; }
+        public UiButtonRole Role { get; private set; }
+        public bool ReducedMotion => reduceMotion;
+        public UiGlassGraphic Glass => glass;
+        public string Text => label.text;
 
         Text label;
-        Image image;
-        Vector3 restScale;
+        Text valueLabel;
+        UiGlassGraphic glass;
+        UiGlassGraphic toggleTrack;
+        UiGlassGraphic toggleKnob;
         float pressUntil;
-        bool hovered;
+        bool reduceMotion;
+        bool pressed;
+        bool interactable = true;
+        Color restFill;
 
-        public void Build(string id, string text, Vector2 size, Color color)
+        public static WorldButton Create(Transform parent, string id)
         {
-            Id = id;
-            var rect = gameObject.GetComponent<RectTransform>();
-            if (rect == null)
-            {
-                rect = gameObject.AddComponent<RectTransform>();
-            }
+            var go = new GameObject(id, typeof(RectTransform), typeof(CanvasRenderer));
+            go.transform.SetParent(parent, false);
+            var button = go.AddComponent<WorldButton>();
+            button.Id = id;
+            button.glass = go.AddComponent<UiGlassGraphic>();
+            button.label = WorldCanvasFactory.AddLabel(go.transform, "Label", Vector2.zero, Vector2.zero, UiTokens.ButtonText, TextAnchor.MiddleCenter, UiTokens.Label);
+            Stretch(button.label.rectTransform, 0f, 1f, UiTokens.Space8, UiTokens.Space8);
+            return button;
+        }
 
-            rect.sizeDelta = size;
-            image = gameObject.AddComponent<Image>();
-            image.color = color;
-            image.raycastTarget = true;
-            var button = gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
-            button.onClick.AddListener(() => PressedThisFrame = true);
+        public RectTransform Rect => (RectTransform)transform;
 
-            var textGo = new GameObject("Label");
-            textGo.transform.SetParent(transform, false);
-            var textRect = textGo.AddComponent<RectTransform>();
-            textRect.anchorMin = Vector2.zero;
-            textRect.anchorMax = Vector2.one;
-            textRect.offsetMin = Vector2.zero;
-            textRect.offsetMax = Vector2.zero;
-            label = textGo.AddComponent<Text>();
-            label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            if (label.font == null)
-            {
-                label.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            }
-
-            label.alignment = TextAnchor.MiddleCenter;
-            label.color = Color.white;
-            label.fontSize = 28;
-            label.raycastTarget = false;
+        public void Build(string text, Vector2 size, UiButtonRole role, UiShape shape, UiGlassKind kind)
+        {
+            Role = role;
+            Rect.sizeDelta = new Vector2(Mathf.Max(size.x, UiTokens.Hit), Mathf.Max(size.y, UiTokens.Hit));
+            SetFill(kind, shape, FillFor(role, kind));
             label.text = text;
-            restScale = transform.localScale;
+            label.font = WorldCanvasFactory.UiFont(role == UiButtonRole.Primary);
+            SetInteractable(true);
+            if (role == UiButtonRole.Destructive)
+            {
+                label.color = UiTokens.DestructiveLabel;
+            }
+        }
+
+        public void BuildRow(Vector2 size, UiButtonRole role)
+        {
+            Role = role;
+            Rect.sizeDelta = size;
+            SetFill(UiGlassKind.Plain, UiShape.Squircle, Color.clear);
+            label.alignment = TextAnchor.MiddleLeft;
+            label.fontSize = Mathf.RoundToInt(UiTokens.BodySize);
+            label.color = role == UiButtonRole.Destructive ? UiTokens.DestructiveLabel : UiTokens.Label;
+            Stretch(label.rectTransform, 0f, 1f, UiTokens.Space16, UiTokens.Space16);
+            valueLabel = WorldCanvasFactory.AddLabel(transform, "Value", Vector2.zero, Vector2.zero, UiTokens.BodySize, TextAnchor.MiddleRight, UiTokens.SecondaryLabel);
+            Stretch(valueLabel.rectTransform, 0.5f, 1f, 0f, UiTokens.Space16);
+        }
+
+        public void AddToggle()
+        {
+            toggleTrack = WorldCanvasFactory.AddSurface(transform, "Toggle", new Vector2(68f, 38f), new Vector2(Rect.sizeDelta.x * 0.5f - UiTokens.Space16 - 34f, 0f), UiGlassKind.Plain, UiShape.Capsule, Color.white);
+            toggleKnob = WorldCanvasFactory.AddSurface(toggleTrack.transform, "Knob", new Vector2(30f, 30f), Vector2.zero, UiGlassKind.Plain, UiShape.Circle, Color.white);
+            Stretch(valueLabel.rectTransform, 0.3f, 1f, 0f, UiTokens.Space24 + 68f);
+            valueLabel.fontSize = Mathf.RoundToInt(UiTokens.CaptionSize);
+        }
+
+        public void SetToggle(bool on)
+        {
+            valueLabel.text = on ? "ON" : "OFF";
+            toggleTrack.color = on ? new Color(0.20f, 0.72f, 0.45f, 1f) : new Color(1f, 1f, 1f, 0.28f);
+            toggleKnob.rectTransform.anchoredPosition = new Vector2(on ? 15f : -15f, 0f);
+        }
+
+        public void SetFill(UiGlassKind kind, UiShape shape, Color fill, float corner = UiTokens.InnerCorner)
+        {
+            restFill = fill;
+            glass.Configure(kind, shape, fill, corner);
+        }
+
+        public void SetInteractable(bool value)
+        {
+            interactable = value;
+            var fill = restFill;
+            fill.a *= value ? 1f : 0.4f;
+            glass.color = fill;
+            var ink = UiTokens.Label;
+            ink.a = value ? 1f : 0.5f;
+            label.color = ink;
+        }
+
+        public void SetReduceMotion(bool value)
+        {
+            reduceMotion = value;
         }
 
         public void SetText(string text)
         {
-            if (label != null)
-            {
-                label.text = text;
-            }
+            label.text = text;
+        }
+
+        public void SetFontSize(int size)
+        {
+            label.fontSize = size;
+        }
+
+        public void SetValue(string value)
+        {
+            valueLabel.text = value;
         }
 
         public bool ConsumePress()
         {
-            var pressed = PressedThisFrame;
-            PressedThisFrame = false;
-            return pressed;
+            var result = pressed;
+            pressed = false;
+            return result;
         }
 
-        public void Poke(Vector3 worldPoint, bool pressed)
+        public void Poke(Vector3 worldPoint, bool activate)
         {
             var local = transform.InverseTransformPoint(worldPoint);
-            var rect = (RectTransform)transform;
-            hovered = Mathf.Abs(local.x) <= rect.sizeDelta.x * 0.5f && Mathf.Abs(local.y) <= rect.sizeDelta.y * 0.5f && Mathf.Abs(local.z) < 20f;
-            if (hovered && pressed)
+            var depth = Mathf.Abs(local.z) * Mathf.Max(0.0001f, transform.lossyScale.z);
+            Hovered = interactable && Mathf.Abs(local.x) <= Rect.sizeDelta.x * 0.5f
+                && Mathf.Abs(local.y) <= Rect.sizeDelta.y * 0.5f && depth < PokeDepthMeters;
+            if (Hovered && activate)
             {
-                PressedThisFrame = true;
-                pressUntil = Time.unscaledTime + 0.08f;
+                pressed = true;
+                pressUntil = Time.unscaledTime + 0.12f;
+                glass.SetPress(1f);
             }
         }
 
         void Update()
         {
-            var target = Time.unscaledTime < pressUntil ? restScale * 0.92f : restScale;
-            transform.localScale = Vector3.Lerp(transform.localScale, target, 1f - Mathf.Exp(-16f * Time.unscaledDeltaTime));
+            var down = Time.unscaledTime < pressUntil;
+            glass.SetPress(down ? 1f : Hovered ? 0.25f : 0f);
+            if (reduceMotion)
+            {
+                transform.localScale = Vector3.one;
+                return;
+            }
+
+            var target = Vector3.one * (down ? UiTokens.PressScale : 1f);
+            transform.localScale = down ? target : Vector3.Lerp(transform.localScale, target, 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime));
+        }
+
+        void OnDisable()
+        {
+            Hovered = false;
+        }
+
+        static void Stretch(RectTransform rect, float left, float right, float insetLeft, float insetRight)
+        {
+            rect.anchorMin = new Vector2(left, 0f);
+            rect.anchorMax = new Vector2(right, 1f);
+            rect.offsetMin = new Vector2(insetLeft, 0f);
+            rect.offsetMax = new Vector2(-insetRight, 0f);
+        }
+
+        static Color FillFor(UiButtonRole role, UiGlassKind kind)
+        {
+            switch (role)
+            {
+                case UiButtonRole.Primary:
+                    return UiTokens.TintedFill;
+                case UiButtonRole.Secondary:
+                    return kind == UiGlassKind.Regular ? UiTokens.RegularFill : UiTokens.ClearFill;
+                case UiButtonRole.Destructive:
+                    return UiTokens.DestructiveFill;
+                case UiButtonRole.Cancel:
+                    return new Color(1f, 1f, 1f, 0.04f);
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(role), role, null);
+            }
         }
     }
 
     public static class WorldCanvasFactory
     {
-        public static Canvas Create(string name, Transform parent, Vector2 size)
+        static Font regular;
+        static Font bold;
+
+        public static Vector2? ProbePointer;
+
+        public static Canvas Create(string name, Transform parent, Vector2 size, int order = 0)
         {
-            var go = new GameObject(name);
+            var go = new GameObject(name, typeof(RectTransform));
             go.transform.SetParent(parent, false);
             var canvas = go.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.WorldSpace;
-            var rect = go.GetComponent<RectTransform>();
-            rect.sizeDelta = size;
-            go.transform.localScale = Vector3.one * 0.001f;
-            go.AddComponent<CanvasScaler>();
-            go.AddComponent<GraphicRaycaster>();
-            TryAddTrackedRaycaster(go);
+            canvas.worldCamera = Camera.main;
+            canvas.sortingOrder = order;
+            go.GetComponent<RectTransform>().sizeDelta = size;
+            go.transform.localScale = Vector3.one * UiTokens.MetresPerUnit;
+            go.AddComponent<CanvasScaler>().dynamicPixelsPerUnit = 3f;
+            go.AddComponent<CanvasGroup>();
             return canvas;
         }
 
-        static void TryAddTrackedRaycaster(GameObject go)
+        public static UiGlassGraphic AddSurface(Transform parent, string name, Vector2 size, Vector2 position, UiGlassKind kind, UiShape shape, Color fill, float corner = UiTokens.Corner)
         {
-            var type = System.Type.GetType("UnityEngine.XR.Interaction.Toolkit.UI.TrackedDeviceGraphicRaycaster, Unity.XR.Interaction.Toolkit");
-            if (type != null)
+            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer));
+            go.transform.SetParent(parent, false);
+            var glass = go.AddComponent<UiGlassGraphic>();
+            glass.rectTransform.sizeDelta = size;
+            glass.rectTransform.anchoredPosition = position;
+            glass.Configure(kind, shape, fill, corner);
+            glass.raycastTarget = false;
+            return glass;
+        }
+
+        public static UiGlassGraphic AddPanel(Transform parent, Vector2 size)
+        {
+            return AddSurface(parent, "Panel", size, Vector2.zero, UiGlassKind.Regular, UiShape.Squircle, UiTokens.RegularFill);
+        }
+
+        public static Text AddLabel(Transform parent, string name, Vector2 size, Vector2 position, float fontSize, TextAnchor align, Color color, bool heavy = false)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            var rect = go.GetComponent<RectTransform>();
+            rect.sizeDelta = size;
+            rect.anchoredPosition = position;
+            var text = go.AddComponent<Text>();
+            text.font = UiFont(heavy);
+            text.alignment = align;
+            text.fontSize = Mathf.RoundToInt(fontSize);
+            text.color = color;
+            text.raycastTarget = false;
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            return text;
+        }
+
+        public static Font UiFont(bool heavy)
+        {
+            if (regular == null)
             {
-                go.AddComponent(type);
+                regular = Resources.Load<Font>("KeshipinXr/Fonts/ZenKakuGothicNew-Medium");
+                bold = Resources.Load<Font>("KeshipinXr/Fonts/ZenKakuGothicNew-Bold");
+                if (regular == null)
+                {
+                    regular = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                }
+
+                if (bold == null)
+                {
+                    bold = regular;
+                }
             }
+
+            return heavy ? bold : regular;
+        }
+
+        public static Pose InFrontOf(Transform head, float distance)
+        {
+            return new Pose(head.position + head.forward * distance, Quaternion.LookRotation(head.forward, Vector3.up));
+        }
+
+        public static Vector3 DesktopPoke(Camera camera, Transform plane)
+        {
+            var mouse = Mouse.current;
+            if (mouse == null && !ProbePointer.HasValue)
+            {
+                return camera.transform.position - camera.transform.forward;
+            }
+
+            var ray = camera.ScreenPointToRay(ProbePointer ?? mouse.position.ReadValue());
+            return new Plane(plane.forward, plane.position).Raycast(ray, out var enter)
+                ? ray.GetPoint(enter)
+                : camera.transform.position - camera.transform.forward;
         }
     }
 }
