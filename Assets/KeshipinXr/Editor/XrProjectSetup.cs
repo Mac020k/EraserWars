@@ -175,18 +175,11 @@ namespace KeshipinXr.Editor
             CreateScene(PlayScenePath, "KeshipinXrBootstrap", typeof(KeshipinXrBootstrap));
             CreateScene(MeterScenePath, "FlickMeterBootstrap", typeof(FlickMeterBootstrap));
 
-            var remaining = new System.Collections.Generic.List<EditorBuildSettingsScene>();
-            foreach (var scene in EditorBuildSettings.scenes)
+            EditorBuildSettings.scenes = new[]
             {
-                if (scene.path != PlayScenePath && scene.path != MeterScenePath)
-                {
-                    remaining.Add(scene);
-                }
-            }
-
-            remaining.Insert(0, new EditorBuildSettingsScene(PlayScenePath, true));
-            remaining.Add(new EditorBuildSettingsScene(MeterScenePath, true));
-            EditorBuildSettings.scenes = remaining.ToArray();
+                new EditorBuildSettingsScene(PlayScenePath, true),
+                new EditorBuildSettingsScene(MeterScenePath, true)
+            };
         }
 
         static void CreateScene(string path, string objectName, System.Type componentType)

@@ -147,7 +147,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 857b6b1634e00e64fbf390d8121ff684, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::KeshipinXr.FlickMeterBootstrap
+  m_EditorClassIdentifier: KeshipinXr.Runtime::KeshipinXr.FlickMeterBootstrap
 --- !u!4 &932623321
 Transform:
   m_ObjectHideFlags: 0

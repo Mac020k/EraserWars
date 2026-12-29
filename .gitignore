@@ -9,6 +9,14 @@
 /[Mm]emoryCaptures/
 /[Rr]ecordings/
 
+# Package settings Unity recreates on open. The authored XR config lives in Assets/XR/Settings and Assets/XR/Loaders.
+/Assets/XRI/
+/Assets/XRI.meta
+/Assets/CompositionLayers/
+/Assets/CompositionLayers.meta
+/Assets/XR/Resources/
+/Assets/XR/Resources.meta
+
 # Asset meta must stay with assets; ignore only loose crash dumps
 sysinfo.txt
 *.stackdump
@@ -41,8 +49,6 @@ Desktop.ini
 *.unitypackage
 *.app
 *.exe
-*.dll
-!Assets/**/*.dll
 
 # Crash / debug
 crashlytics-build.properties
@@ -53,15 +59,3 @@ mono_crash.*
 /[Aa]ssets/[Aa]ddressable[Aa]ssets[Dd]ata/*/*.bin*
 /[Aa]ssets/[Ss]treamingAssets/aa.meta
 /[Aa]ssets/[Ss]treamingAssets/aa/*
-
-# Test results from tools/
-/[Tt]est[Rr]esults/
-*.xml.testresults
-/tools/**/bin/
-/tools/**/obj/
-
-# Local Steam app id override (keep template tracked separately if needed)
-# steam_appid.txt stays tracked with placeholder 480 until AppId is issued
-
-# Editor match logs. Player builds write under Application.persistentDataPath.
-/playtests/match-logs/
