@@ -110,6 +110,11 @@ namespace KeshipinXr
             LockAt(origin, rotation);
         }
 
+        public void SetVisible(bool visible)
+        {
+            visual.gameObject.SetActive(visible);
+        }
+
         public void RelockClear()
         {
             Frame.Unlock();
@@ -148,14 +153,23 @@ namespace KeshipinXr
 
         void BuildVisual()
         {
-            var board = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            board.name = "BoardVisual";
-            board.transform.SetParent(Root, false);
-            board.transform.localScale = new Vector3(BoardFrame.WidthMeters, 0.004f, BoardFrame.DepthMeters);
-            board.transform.localPosition = new Vector3(0f, -0.002f, 0f);
-            Destroy(board.GetComponent<BoxCollider>());
-            board.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateLit(new Color(0.55f, 0.38f, 0.22f, 0.35f));
-            visual = board.transform;
+            var frame = XrVisuals.Instantiate(XrVisuals.BoardFrame, Root);
+            if (frame != null)
+            {
+                XrMaterials.PaintAll(frame, XrMaterials.CreateUnlit(XrPalette.WireCyan));
+                visual = frame.transform;
+            }
+            else
+            {
+                var edge = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                edge.name = "BoardEdge";
+                edge.transform.SetParent(Root, false);
+                edge.transform.localScale = new Vector3(BoardFrame.WidthMeters + 0.01f, 0.001f, BoardFrame.DepthMeters + 0.01f);
+                edge.transform.localPosition = new Vector3(0f, 0.0005f, 0f);
+                Destroy(edge.GetComponent<Collider>());
+                edge.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateUnlit(XrPalette.WireCyan);
+                visual = edge.transform;
+            }
 
             var hit = new GameObject("BoardCollider");
             hit.transform.SetParent(Root, false);
@@ -163,14 +177,6 @@ namespace KeshipinXr
             var collider = hit.AddComponent<BoxCollider>();
             collider.size = new Vector3(BoardFrame.WidthMeters, 0.04f, BoardFrame.DepthMeters);
             collider.sharedMaterial = CreateDeskMaterial();
-
-            var edge = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            edge.name = "BoardEdge";
-            edge.transform.SetParent(Root, false);
-            edge.transform.localScale = new Vector3(BoardFrame.WidthMeters + 0.01f, 0.001f, BoardFrame.DepthMeters + 0.01f);
-            edge.transform.localPosition = new Vector3(0f, 0.0005f, 0f);
-            Destroy(edge.GetComponent<Collider>());
-            edge.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateUnlit(new Color(0.95f, 0.9f, 0.7f, 0.5f));
         }
 
         public PhysicsMaterial CreateDeskMaterial()

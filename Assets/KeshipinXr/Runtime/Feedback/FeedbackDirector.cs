@@ -13,6 +13,14 @@ namespace KeshipinXr
         XrAudio audio;
         XrSettings settings;
         float lastFlashAt = -10f;
+        Material whiteMaterial;
+        Material iceMaterial;
+        Material sparkMaterial;
+
+        public int SoundsPlayed { get; private set; }
+        public Vector3 LastParticlePoint { get; private set; }
+        public int LastParticleCount { get; private set; }
+        public int ActiveEffects => diskPool.CountActive + sparkPool.CountActive + (transform.Find(XrVisuals.Starburst) != null ? 1 : 0);
 
         public bool DisableFlash;
         public bool DisableParticles;
@@ -26,6 +34,9 @@ namespace KeshipinXr
             profiles[FeedbackTier.Small] = HitProfile.Create(FeedbackTier.Small);
             profiles[FeedbackTier.Medium] = HitProfile.Create(FeedbackTier.Medium);
             profiles[FeedbackTier.Large] = HitProfile.Create(FeedbackTier.Large);
+            whiteMaterial = XrMaterials.CreateUnlit(XrPalette.SparkWhite);
+            iceMaterial = XrMaterials.CreateUnlit(new Color(0.7f, 0.9f, 1f));
+            sparkMaterial = XrMaterials.CreateEffect(Color.white);
             diskPool = new ObjectPool<GameObject>(CreateDisk, go => go.SetActive(true), go => go.SetActive(false), Destroy, false, 8, 24);
             sparkPool = new ObjectPool<ParticleSystem>(CreateSparks, ps => ps.gameObject.SetActive(true), ps => ps.gameObject.SetActive(false), ps => Destroy(ps.gameObject), false, 8, 24);
         }
@@ -59,6 +70,7 @@ namespace KeshipinXr
             var profile = profiles[evt.Tier];
             if (!DisableAudio && audio != null)
             {
+                SoundsPlayed++;
                 PlayAudio(evt);
             }
 
@@ -79,8 +91,15 @@ namespace KeshipinXr
 
             if (!DisableParticles && (settings == null || !settings.ReduceEffects) && evt.Tier != FeedbackTier.Small)
             {
-                SpawnDisk(evt, profile);
+                if (evt.Kind != FeedbackKind.Release)
+                {
+                    SpawnDisk(evt, profile);
+                }
                 SpawnSparks(evt, profile);
+                if (evt.Kind == FeedbackKind.Bounce || evt.Kind == FeedbackKind.Hit)
+                {
+                    SpawnStarburst(evt);
+                }
             }
 
             if (!DisableHitstop && profile.HitstopSeconds > 0f && evt.Target != null)
@@ -130,10 +149,11 @@ namespace KeshipinXr
         {
             var disk = diskPool.Get();
             disk.transform.position = evt.WorldPoint + evt.WorldNormal * 0.002f;
-            disk.transform.rotation = Quaternion.LookRotation(evt.WorldNormal.sqrMagnitude > 0.01f ? evt.WorldNormal : Vector3.up);
-            disk.transform.localScale = Vector3.one * (evt.Tier == FeedbackTier.Large ? 0.035f : 0.022f);
-            var renderer = disk.GetComponent<Renderer>();
-            renderer.sharedMaterial = XrMaterials.CreateUnlit(evt.OnIce ? new Color(0.7f, 0.9f, 1f) : new Color(1f, 0.92f, 0.55f));
+            var size = evt.Tier == FeedbackTier.Large ? 0.03f : 0.018f;
+            disk.transform.rotation = Quaternion.FromToRotation(Vector3.up, evt.WorldNormal.sqrMagnitude > 0.01f ? evt.WorldNormal : Vector3.up);
+            disk.transform.localScale = new Vector3(size, 0.0005f, size);
+            disk.GetComponent<Renderer>().sharedMaterial = evt.OnIce ? iceMaterial : whiteMaterial;
+            LastParticlePoint = evt.WorldPoint;
             StartCoroutine(ReleaseDisk(disk, profile.ContactDiskSeconds));
         }
 
@@ -153,8 +173,10 @@ namespace KeshipinXr
             var sparksPs = sparkPool.Get();
             sparksPs.transform.position = evt.WorldPoint;
             var main = sparksPs.main;
-            main.startColor = evt.OnIce ? new Color(0.7f, 0.9f, 1f) : new Color(1f, 0.85f, 0.4f);
+            main.startColor = evt.OnIce ? new Color(0.7f, 0.9f, 1f) : XrPalette.SparkWhite;
+            sparksPs.Play();
             sparksPs.Emit(profile.ParticleCount);
+            LastParticleCount = profile.ParticleCount;
             StartCoroutine(ReleaseSparks(sparksPs));
         }
 
@@ -162,6 +184,21 @@ namespace KeshipinXr
         {
             yield return new WaitForSecondsRealtime(0.45f);
             sparkPool.Release(system);
+        }
+
+        void SpawnStarburst(FeedbackEvent evt)
+        {
+            var burst = XrVisuals.Instantiate(XrVisuals.Starburst, transform);
+            if (burst == null)
+            {
+                return;
+            }
+
+            burst.transform.position = evt.WorldPoint;
+            burst.transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+            burst.transform.localScale = Vector3.one * (evt.Tier == FeedbackTier.Large ? 1.2f : 0.9f);
+            XrMaterials.PaintAll(burst, evt.OnIce ? iceMaterial : whiteMaterial);
+            Destroy(burst, 0.18f);
         }
 
         GameObject CreateDisk()
@@ -184,8 +221,8 @@ namespace KeshipinXr
             main.loop = false;
             main.playOnAwake = false;
             main.startLifetime = 0.28f;
-            main.startSpeed = 0.35f;
-            main.startSize = 0.006f;
+            main.startSpeed = 0.18f;
+            main.startSize = 0.0035f;
             main.maxParticles = 32;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             var emission = ps.emission;
@@ -195,7 +232,7 @@ namespace KeshipinXr
             shape.radius = 0.004f;
             var renderer = go.GetComponent<ParticleSystemRenderer>();
             renderer.renderMode = ParticleSystemRenderMode.Stretch;
-            renderer.sharedMaterial = XrMaterials.CreateUnlit(Color.white);
+            renderer.sharedMaterial = sparkMaterial;
             go.SetActive(false);
             sparks.Add(ps);
             return ps;

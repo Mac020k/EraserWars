@@ -20,48 +20,55 @@ namespace KeshipinXr
             body.useGravity = false;
             var collider = gameObject.AddComponent<BoxCollider>();
             Vector3 size;
-            Color color;
+            string modelName;
+            PrimitiveType primitive;
             switch (kind)
             {
                 case ObstacleKind.Book:
                     size = new Vector3(0.12f, 0.025f, 0.085f);
-                    color = new Color(0.45f, 0.18f, 0.16f);
+                    modelName = XrVisuals.Book;
+                    primitive = PrimitiveType.Cube;
                     break;
                 case ObstacleKind.PencilCase:
                     size = new Vector3(0.09f, 0.028f, 0.035f);
-                    color = new Color(0.18f, 0.32f, 0.55f);
+                    modelName = XrVisuals.PencilCase;
+                    primitive = PrimitiveType.Cube;
                     break;
                 case ObstacleKind.Ruler:
                     size = new Vector3(0.16f, 0.006f, 0.022f);
-                    color = new Color(0.82f, 0.72f, 0.28f);
+                    modelName = XrVisuals.Ruler;
+                    primitive = PrimitiveType.Cube;
                     break;
                 case ObstacleKind.Cup:
                     size = new Vector3(0.04f, 0.05f, 0.04f);
-                    color = new Color(0.75f, 0.78f, 0.8f);
+                    modelName = XrVisuals.Cup;
+                    primitive = PrimitiveType.Cylinder;
                     break;
                 default:
                     throw new System.ArgumentOutOfRangeException(nameof(kind), kind, null);
             }
 
             collider.size = size;
-            var primitive = kind == ObstacleKind.Cup ? PrimitiveType.Cylinder : PrimitiveType.Cube;
-            var visualGo = GameObject.CreatePrimitive(primitive);
-            visualGo.name = "Visual";
-            visualGo.transform.SetParent(transform, false);
-            visualGo.transform.localScale = kind == ObstacleKind.Cup
-                ? new Vector3(size.x, size.y * 0.5f, size.z)
-                : size;
-            Destroy(visualGo.GetComponent<Collider>());
-            visualGo.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateLit(color);
-            visual = visualGo.transform;
-            restScale = visual.localScale;
+            var model = XrVisuals.Instantiate(modelName, transform);
+            if (model != null)
+            {
+                visual = model.transform;
+                XrMaterials.PaintHologram(model, XrPalette.GhostCyan);
+            }
+            else
+            {
+                var visualGo = GameObject.CreatePrimitive(primitive);
+                visualGo.name = "Visual";
+                visualGo.transform.SetParent(transform, false);
+                visualGo.transform.localScale = kind == ObstacleKind.Cup
+                    ? new Vector3(size.x, size.y * 0.5f, size.z)
+                    : size;
+                Destroy(visualGo.GetComponent<Collider>());
+                visualGo.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateGhost(XrPalette.GhostCyan);
+                visual = visualGo.transform;
+            }
 
-            var occlusion = GameObject.CreatePrimitive(primitive);
-            occlusion.name = "Occlusion";
-            occlusion.transform.SetParent(transform, false);
-            occlusion.transform.localScale = visual.localScale * 1.02f;
-            Destroy(occlusion.GetComponent<Collider>());
-            occlusion.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateOcclusion();
+            restScale = visual.localScale;
         }
 
         public void Place(Vector3 world, Quaternion rotation)

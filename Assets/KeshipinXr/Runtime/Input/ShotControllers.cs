@@ -13,7 +13,12 @@ namespace KeshipinXr
         Vector3 restPoint;
         float pull01;
         LineRenderer band;
-        Transform stripeRoot;
+        float bandHideAt;
+
+        public void TickVisual()
+        {
+            TickBandLinger();
+        }
 
         public void BuildBand()
         {
@@ -21,11 +26,12 @@ namespace KeshipinXr
             go.transform.SetParent(transform, false);
             band = go.AddComponent<LineRenderer>();
             band.positionCount = 2;
-            band.startWidth = 0.006f;
-            band.endWidth = 0.004f;
-            band.sharedMaterial = XrMaterials.CreateUnlit(new Color(0.95f, 0.85f, 0.4f));
+            band.startWidth = 0.02f;
+            band.endWidth = 0.014f;
+            band.sharedMaterial = XrMaterials.CreateStripedBand();
+            band.textureMode = LineTextureMode.Tile;
+            band.textureScale = new Vector2(12f, 1f);
             band.enabled = false;
-            stripeRoot = go.transform;
         }
 
         public bool Tick(
@@ -38,6 +44,7 @@ namespace KeshipinXr
             out ShotCommand shot)
         {
             shot = default;
+            TickBandLinger();
             if (!board.Locked)
             {
                 Cancel(audio);
@@ -101,7 +108,7 @@ namespace KeshipinXr
                     EraserIndex = held.Index
                 };
                 held.ReleaseHold();
-                ClearBand();
+                bandHideAt = Time.unscaledTime + 0.12f;
                 Busy = false;
                 held = null;
                 audio.StopLoop();
@@ -175,13 +182,23 @@ namespace KeshipinXr
             band.enabled = true;
             band.SetPosition(0, from);
             band.SetPosition(1, to);
-            var stripe = 0.004f + amount * 0.006f;
+            var stripe = 0.010f + amount * 0.006f;
             band.startWidth = stripe;
-            band.endWidth = stripe * 0.7f;
+            band.endWidth = stripe * 0.75f;
+            bandHideAt = 0f;
+        }
+
+        void TickBandLinger()
+        {
+            if (bandHideAt > 0f && Time.unscaledTime >= bandHideAt)
+            {
+                ClearBand();
+            }
         }
 
         void ClearBand()
         {
+            bandHideAt = 0f;
             if (band != null)
             {
                 band.enabled = false;

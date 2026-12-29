@@ -16,7 +16,8 @@ namespace KeshipinXr
         public bool OnIce { get; set; }
         public Color BaseColor { get; private set; }
 
-        Renderer visualRenderer;
+        Renderer[] visualRenderers;
+        Color[] restColors;
         MaterialPropertyBlock block;
         Vector3 visualRestScale;
         float flashUntil;
@@ -43,24 +44,43 @@ namespace KeshipinXr
             box.size = new Vector3(Length, Height, Width);
             box.sharedMaterial = deskMaterial;
 
-            var visual = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            visual.name = "Visual";
-            visual.transform.SetParent(transform, false);
-            visual.transform.localScale = new Vector3(Length, Height, Width);
-            Destroy(visual.GetComponent<Collider>());
-            Visual = visual.transform;
+            var model = XrVisuals.Instantiate(XrVisuals.Eraser, transform);
+            if (model != null)
+            {
+                Visual = model.transform;
+                XrMaterials.PaintEraser(model, color);
+            }
+            else
+            {
+                var visual = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                visual.name = "Visual";
+                visual.transform.SetParent(transform, false);
+                visual.transform.localScale = new Vector3(Length, Height, Width);
+                Destroy(visual.GetComponent<Collider>());
+                visual.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateLit(color);
+                Visual = visual.transform;
+            }
+
             visualRestScale = Visual.localScale;
-            visualRenderer = visual.GetComponent<Renderer>();
-            visualRenderer.sharedMaterial = XrMaterials.CreateLit(color);
+            visualRenderers = Visual.GetComponentsInChildren<Renderer>(true);
+            restColors = new Color[visualRenderers.Length];
+            for (var i = 0; i < visualRenderers.Length; i++)
+            {
+                restColors[i] = ReadColor(visualRenderers[i]);
+            }
+
             block = new MaterialPropertyBlock();
 
-            Trail = gameObject.AddComponent<TrailRenderer>();
-            Trail.time = 0.16f;
+            var trailGo = new GameObject("Trail");
+            trailGo.transform.SetParent(transform, false);
+            trailGo.transform.localPosition = new Vector3(0f, -Height * 0.3f, 0f);
+            Trail = trailGo.AddComponent<TrailRenderer>();
+            Trail.time = 0.5f;
             Trail.minVertexDistance = 0.004f;
-            Trail.widthMultiplier = 0.012f;
-            Trail.widthCurve = AnimationCurve.Linear(0f, 1f, 1f, 0f);
+            Trail.widthMultiplier = 0.02f;
+            Trail.widthCurve = AnimationCurve.Linear(0f, 1f, 1f, 0.2f);
             Trail.emitting = false;
-            Trail.sharedMaterial = XrMaterials.CreateUnlit(color);
+            Trail.sharedMaterial = XrMaterials.CreateEffect(Color.white);
             Trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
@@ -134,14 +154,19 @@ namespace KeshipinXr
             Trail.emitting = false;
         }
 
+        public bool InHitstop => Time.unscaledTime < hitstopUntil;
+        public bool Flashing => Time.unscaledTime < flashUntil;
+
         public void Flash(float strength, bool reduceFlash, Color color)
         {
             flashUntil = Time.unscaledTime + 0.08f;
-            var flashColor = reduceFlash ? Color.Lerp(BaseColor, color, 0.45f) : Color.Lerp(BaseColor, Color.white, strength);
-            visualRenderer.GetPropertyBlock(block);
-            block.SetColor("_BaseColor", flashColor);
-            block.SetColor("_Color", flashColor);
-            visualRenderer.SetPropertyBlock(block);
+            for (var i = 0; i < visualRenderers.Length; i++)
+            {
+                var flashColor = reduceFlash ? Color.Lerp(restColors[i], color, 0.45f) : Color.Lerp(restColors[i], Color.white, strength);
+                visualRenderers[i].GetPropertyBlock(block);
+                block.SetColor("_BaseColor", flashColor);
+                visualRenderers[i].SetPropertyBlock(block);
+            }
         }
 
         public void Squash(Vector3 worldNormal, float amount)
@@ -153,7 +178,7 @@ namespace KeshipinXr
         public void ApplySurface()
         {
             box.sharedMaterial = OnIce ? iceMaterial : deskMaterial;
-            Trail.startColor = OnIce ? new Color(0.7f, 0.9f, 1f, 0.8f) : BaseColor;
+            Trail.startColor = OnIce ? new Color(0.7f, 0.9f, 1f, 0.8f) : XrPalette.TrailPink;
             Trail.endColor = new Color(Trail.startColor.r, Trail.startColor.g, Trail.startColor.b, 0f);
         }
 
@@ -167,10 +192,12 @@ namespace KeshipinXr
             var now = Time.unscaledTime;
             if (now >= flashUntil)
             {
-                visualRenderer.GetPropertyBlock(block);
-                block.SetColor("_BaseColor", BaseColor);
-                block.SetColor("_Color", BaseColor);
-                visualRenderer.SetPropertyBlock(block);
+                for (var i = 0; i < visualRenderers.Length; i++)
+                {
+                    visualRenderers[i].GetPropertyBlock(block);
+                    block.SetColor("_BaseColor", restColors[i]);
+                    visualRenderers[i].SetPropertyBlock(block);
+                }
             }
 
             if (now < hitstopUntil)
@@ -211,7 +238,7 @@ namespace KeshipinXr
 
             var speed = Body.linearVelocity.magnitude;
             var iceBoost = OnIce ? 1.12f : 1f;
-            Trail.emitting = speed > 0.18f;
+            Trail.emitting = speed > 0.08f;
             if (OnIce && speed > 0.05f)
             {
                 Visual.localPosition = Vector3.Lerp(Visual.localPosition, Body.linearVelocity.normalized * 0.004f * iceBoost, 0.35f);
@@ -221,55 +248,147 @@ namespace KeshipinXr
                 Visual.localPosition = Vector3.Lerp(Visual.localPosition, Vector3.zero, 0.4f);
             }
         }
+
+        static Color ReadColor(Renderer renderer)
+        {
+            return renderer.sharedMaterial.GetColor("_BaseColor");
+        }
+    }
+
+    public static class XrPalette
+    {
+        public static readonly Color Rubber = new Color(0.95f, 0.95f, 0.93f);
+        public static readonly Color SleeveRed = new Color(0.95f, 0.07f, 0.16f);
+        public static readonly Color SleeveBlue = new Color(0.03f, 0.22f, 0.95f);
+        public static readonly Color GhostCyan = new Color(0.12f, 0.68f, 1f, 0.38f);
+        public static readonly Color WireCyan = new Color(0.25f, 0.86f, 1f, 1f);
+        public static readonly Color Ice = new Color(0.45f, 0.85f, 1f, 0.7f);
+        public static readonly Color TrailPink = new Color(1f, 0.42f, 0.72f, 0.9f);
+        public static readonly Color ArrowPink = new Color(1f, 0.38f, 0.68f, 1f);
+        public static readonly Color SparkWhite = new Color(1f, 1f, 1f, 1f);
+        public static readonly Color BandYellow = new Color(0.98f, 0.82f, 0.22f, 1f);
+        public static readonly Color BandStripe = new Color(0.18f, 0.12f, 0.04f, 1f);
     }
 
     public static class XrMaterials
     {
+        static Shader surface;
+
         public static Material CreateLit(Color color)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Lit");
-            if (shader == null)
-            {
-                shader = Shader.Find("Standard");
-            }
-
-            if (shader == null)
-            {
-                shader = Shader.Find("Unlit/Color");
-            }
-
-            var material = new Material(shader);
-            material.color = color;
-            if (material.HasProperty("_BaseColor"))
-            {
-                material.SetColor("_BaseColor", color);
-            }
-
+            var material = Create(color, false);
+            material.SetFloat("_Shade", 1f);
             return material;
         }
 
         public static Material CreateUnlit(Color color)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (shader == null)
-            {
-                shader = Shader.Find("Unlit/Color");
-            }
+            return Create(color, color.a < 0.99f);
+        }
 
-            var material = new Material(shader);
-            material.color = color;
-            if (material.HasProperty("_BaseColor"))
-            {
-                material.SetColor("_BaseColor", color);
-            }
+        public static Material CreateEffect(Color color)
+        {
+            var material = Create(color, true);
+            material.SetFloat("_VertexColor", 1f);
+            material.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            return material;
+        }
 
+        public static Material CreateGhost(Color color)
+        {
+            var material = Create(color, true);
+            material.SetFloat("_Fresnel", 0.6f);
             return material;
         }
 
         public static Material CreateOcclusion()
         {
-            var material = CreateUnlit(new Color(0f, 0f, 0f, 0.02f));
-            material.SetInt("_ZWrite", 1);
+            var material = Create(new Color(0f, 0f, 0f, 0f), false);
+            material.SetInt("_ColorMask", 0);
+            material.renderQueue = 1999;
+            return material;
+        }
+
+        public static void PaintEraser(GameObject model, Color sleeve)
+        {
+            var core = CreateLit(XrPalette.Rubber);
+            var cover = CreateLit(sleeve);
+            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+            {
+                renderer.sharedMaterial = renderer.gameObject.name == "Sleeve" ? cover : core;
+            }
+        }
+
+        public static void PaintHologram(GameObject model, Color body)
+        {
+            var wireMaterial = CreateUnlit(XrPalette.WireCyan);
+            var bodyMaterial = CreateGhost(body);
+            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+            {
+                var wire = renderer.gameObject.name.StartsWith("Wire") || renderer.gameObject.name.StartsWith("Tick")
+                    || (renderer.transform.parent != null && renderer.transform.parent.name == "Wire");
+                renderer.sharedMaterial = wire ? wireMaterial : bodyMaterial;
+            }
+        }
+
+        public static void PaintAll(GameObject model, Material material)
+        {
+            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+            {
+                renderer.sharedMaterial = material;
+            }
+        }
+
+        public static void PaintIce(GameObject model)
+        {
+            var sheet = Create(XrPalette.Ice, true);
+            sheet.SetFloat("_Cracks", 1f);
+            var shard = CreateGhost(new Color(0.7f, 0.93f, 1f, 0.75f));
+            shard.SetFloat("_Shade", 1f);
+            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+            {
+                renderer.sharedMaterial = renderer.gameObject.name.StartsWith("Shard") ? shard : sheet;
+            }
+        }
+
+        public static Material CreateStripedBand()
+        {
+            var material = Create(Color.white, false);
+            material.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            var texture = new Texture2D(32, 4, TextureFormat.RGBA32, false);
+            texture.wrapMode = TextureWrapMode.Repeat;
+            texture.filterMode = FilterMode.Point;
+            for (var x = 0; x < texture.width; x++)
+            {
+                var color = (x / 4) % 2 == 0 ? XrPalette.BandYellow : XrPalette.BandStripe;
+                for (var y = 0; y < texture.height; y++)
+                {
+                    texture.SetPixel(x, y, color);
+                }
+            }
+
+            texture.Apply();
+            material.mainTexture = texture;
+            return material;
+        }
+
+        static Material Create(Color color, bool transparent)
+        {
+            if (surface == null)
+            {
+                surface = Resources.Load<Shader>("KeshipinXr/BoardSurface");
+            }
+
+            var material = new Material(surface);
+            material.SetColor("_BaseColor", color);
+            if (transparent)
+            {
+                material.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                material.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                material.SetInt("_ZWrite", 0);
+                material.renderQueue = 3000;
+            }
+
             return material;
         }
     }

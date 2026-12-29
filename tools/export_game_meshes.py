@@ -300,8 +300,9 @@ def make_arrow():
     reset_scene()
     root = empty("CpuArrow")
     width = 0.012
-    start = Vector((0.0, -0.04, 0.003))
-    end = Vector((0.0, 0.05, 0.003))
+    # Blender -Y becomes Unity +Z after this FBX axis conversion.
+    start = Vector((0.0, 0.04, 0.003))
+    end = Vector((0.0, -0.05, 0.003))
     d = (end - start).normalized()
     n = Vector((-d.y, d.x, 0.0))
     head = end - d * width * 2.4

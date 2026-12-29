@@ -37,11 +37,15 @@ namespace KeshipinXr
                 RemainingSeconds = 18f,
                 FrictionScale = 0.15f
             };
-            var visual = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            visual.name = "IcePatch";
-            visual.transform.SetParent(transform, false);
-            Destroy(visual.GetComponent<Collider>());
-            visual.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateUnlit(new Color(0.65f, 0.85f, 1f, 0.45f));
+            var visual = XrVisuals.Instantiate(XrVisuals.IcePatch, transform);
+            if (visual == null)
+            {
+                visual = new GameObject("IcePatch");
+                visual.transform.SetParent(transform, false);
+            }
+
+            XrMaterials.PaintIce(visual);
+
             patches.Add(new PatchView { Data = patch, Visual = visual });
             RefreshVisuals();
         }
@@ -105,7 +109,7 @@ namespace KeshipinXr
 
                 view.Visual.transform.position = board.ToWorld(view.Data.LocalCenter);
                 view.Visual.transform.rotation = board.Rotation;
-                view.Visual.transform.localScale = new Vector3(view.Data.LocalSize.x, 0.002f, view.Data.LocalSize.y);
+                view.Visual.transform.localScale = new Vector3(view.Data.LocalSize.x / 0.125f, 1f, view.Data.LocalSize.y / 0.085f);
             }
         }
 

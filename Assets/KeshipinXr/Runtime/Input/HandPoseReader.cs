@@ -36,6 +36,16 @@ namespace KeshipinXr
         public bool DesktopHeld => desktopHeld;
         public XrEraser DesktopEraser => desktopEraser;
 
+#if UNITY_EDITOR
+        public sealed class ProbeInput
+        {
+            public Vector3 Point;
+            public bool Held;
+        }
+
+        public ProbeInput Probe;
+#endif
+
         public void Bind(Camera camera)
         {
             viewCamera = camera;
@@ -46,9 +56,17 @@ namespace KeshipinXr
             RefreshSubsystem();
             Left = ReadHand(true);
             Right = ReadHand(false);
-            UsingDesktopFallback = !Left.Tracked && !Right.Tracked;
+            UsingDesktopFallback = Application.platform != RuntimePlatform.Android && !Left.Tracked && !Right.Tracked;
             if (UsingDesktopFallback)
             {
+#if UNITY_EDITOR
+                if (Probe != null)
+                {
+                    desktopPoint = Probe.Point;
+                    desktopHeld = Probe.Held;
+                }
+                else
+#endif
                 TickDesktop(board, erasers);
             }
 
@@ -114,9 +132,19 @@ namespace KeshipinXr
             return sample;
         }
 
-        static bool TryPose(XRHand hand, XRHandJointID id, out Pose pose)
+        bool TryPose(XRHand hand, XRHandJointID id, out Pose pose)
         {
-            return hand.GetJoint(id).TryGetPose(out pose);
+            if (!hand.GetJoint(id).TryGetPose(out pose))
+            {
+                return false;
+            }
+
+            var space = viewCamera.transform.parent;
+            if (space != null)
+            {
+                pose = new Pose(space.TransformPoint(pose.position), space.rotation * pose.rotation);
+            }
+            return true;
         }
 
         void TickDesktop(BoardFrame board, IReadOnlyList<XrEraser> erasers)
@@ -129,11 +157,18 @@ namespace KeshipinXr
             }
 
             var ray = viewCamera.ScreenPointToRay(mouse.position.ReadValue());
-            var planeY = board.Locked ? board.Origin.y : 0.75f;
-            var plane = new Plane(Vector3.up, new Vector3(0f, planeY, 0f));
-            if (plane.Raycast(ray, out var enter))
+            if (Physics.Raycast(ray, out var hit, 8f))
             {
-                desktopPoint = ray.GetPoint(enter);
+                desktopPoint = hit.point;
+            }
+            else
+            {
+                var planeY = board.Locked ? board.Origin.y : 0.75f;
+                var plane = new Plane(Vector3.up, new Vector3(0f, planeY, 0f));
+                if (plane.Raycast(ray, out var enter))
+                {
+                    desktopPoint = ray.GetPoint(enter);
+                }
             }
 
             desktopHeld = mouse.leftButton.isPressed;
