@@ -337,7 +337,20 @@ def make_watch():
     root = empty("WatchBody")
     case = cylinder("Case", 0.021, 0.008, (0.0, 0.0, 0.0), vertices=32)
     rim = cylinder("Rim", 0.023, 0.0024, (0.0, 0.0, 0.0042), vertices=32)
-    parent_all(root, (case, rim))
+    strap_parts = [case, rim]
+    for side, name in ((1.0, "StrapA"), (-1.0, "StrapB")):
+        for step in range(5):
+            angle = side * (0.55 + step * 0.28)
+            radius = 0.034
+            loc = (0.0, math.sin(angle) * radius, -math.cos(angle) * radius + 0.004)
+            piece = box(name + str(step), (0.018, 0.011, 0.0032), loc)
+            piece.rotation_euler = (angle, 0.0, 0.0)
+            strap_parts.append(piece)
+        lug = box(name + "Lug", (0.016, 0.008, 0.004), (0.0, side * 0.022, 0.0))
+        strap_parts.append(lug)
+    buckle = box("Buckle", (0.012, 0.006, 0.004), (0.0, 0.0, -0.034))
+    strap_parts.append(buckle)
+    parent_all(root, strap_parts)
     export_root(root, "WatchBody.fbx")
 
 

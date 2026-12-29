@@ -94,17 +94,49 @@ def loop_noise(duration: float, volume: float, cutoff: float) -> list[float]:
     return filtered
 
 
-def bgm(duration: float, roots: list[float], volume: float) -> list[float]:
+def midi(note: float) -> float:
+    return 440.0 * (2.0 ** ((note - 69.0) / 12.0))
+
+
+def pluck(freq: float, duration: float, volume: float) -> list[float]:
+    length = int(SAMPLE_RATE * duration)
+    samples = []
+    for i in range(length):
+        t = i / SAMPLE_RATE
+        env = math.exp(-t * 3.2) * min(1.0, t / 0.008)
+        tone_sample = math.sin(2.0 * math.pi * freq * t)
+        tone_sample += 0.28 * math.sin(2.0 * math.pi * freq * 2.0 * t) * math.exp(-t * 6.0)
+        samples.append(tone_sample * volume * env)
+    return samples
+
+
+def botanical(duration: float, chords: list[list[float]], melody: list[float], volume: float) -> list[float]:
     length = int(SAMPLE_RATE * duration)
     samples = [0.0] * length
-    step = int(SAMPLE_RATE * 0.5)
-    for start in range(0, length, step):
-        freq = roots[(start // step) % len(roots)]
-        for i in range(min(step, length - start)):
-            t = (start + i) / SAMPLE_RATE
-            env = env_exp(i, step, 0.08, 0.35)
-            samples[start + i] += math.sin(2.0 * math.pi * freq * t) * volume * env
-            samples[start + i] += math.sin(2.0 * math.pi * freq * 1.5 * t) * volume * 0.25 * env
+    beat = duration / len(melody)
+    for index, chord in enumerate(chords):
+        start = int(index * (duration / len(chords)) * SAMPLE_RATE)
+        span = int((duration / len(chords)) * SAMPLE_RATE)
+        for note in chord:
+            freq = midi(note)
+            for i in range(span):
+                t = i / SAMPLE_RATE
+                env = min(1.0, t / 0.4) * min(1.0, (span - i) / (SAMPLE_RATE * 0.6))
+                samples[(start + i) % length] += math.sin(2.0 * math.pi * freq * t) * volume * 0.22 * env
+    for index, note in enumerate(melody):
+        if note <= 0:
+            continue
+        phrase = pluck(midi(note), beat * 1.8, volume)
+        start = int(index * beat * SAMPLE_RATE)
+        for i, sample in enumerate(phrase):
+            samples[(start + i) % length] += sample
+    peak = max(1e-6, max(abs(sample) for sample in samples))
+    if peak > 0.9:
+        samples = [sample * 0.9 / peak for sample in samples]
+    fade = int(SAMPLE_RATE * 0.04)
+    for i in range(fade):
+        samples[i] *= i / fade
+        samples[-1 - i] *= i / fade
     return samples
 
 
@@ -126,8 +158,18 @@ def main() -> None:
     write_wav("win.wav", mix(tone(523, 0.18, 0.25, 0.02, 0.4), tone(659, 0.22, 0.22, 0.04, 0.4), tone(784, 0.28, 0.2, 0.06, 0.45)))
     write_wav("lose.wav", mix(tone(330, 0.22, 0.24, 0.02, 0.45), tone(247, 0.3, 0.2, 0.04, 0.5)))
     write_wav("ui_confirm.wav", tone(660, 0.08, 0.2, 0.006, 0.5))
-    write_wav("bgm_menu.wav", bgm(8.0, [196, 247, 220, 175], 0.12))
-    write_wav("bgm_match.wav", bgm(8.0, [147, 165, 131, 175], 0.1))
+    write_wav("bgm_menu.wav", botanical(
+        16.0,
+        [[60, 64, 67, 71], [57, 60, 64, 67], [53, 57, 60, 64], [55, 59, 62, 67]],
+        [72, 76, 79, 76, 74, 72, 71, 72, 69, 72, 76, 74, 72, 71, 67, 69],
+        0.16,
+    ))
+    write_wav("bgm_match.wav", botanical(
+        16.0,
+        [[62, 65, 69, 72], [59, 62, 65, 69], [55, 59, 62, 65], [57, 60, 64, 67]],
+        [74, 77, 81, 77, 76, 74, 72, 74, 71, 74, 77, 76, 74, 72, 69, 71],
+        0.14,
+    ))
 
 
 if __name__ == "__main__":
