@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
@@ -47,6 +48,10 @@ namespace KeshipinXr
             BeginManualPhysics();
             VerifySlides();
             VerifyHits();
+            VerifyPlanInputs();
+            VerifyCpuShots();
+            NoteMatches();
+            VerifyBlockedCpu();
             Physics.simulationMode = SimulationMode.FixedUpdate;
 
             File.AppendAllText(ProbeFolder + "/report.txt", "failures=" + probeFailures + "\n");
@@ -202,6 +207,176 @@ namespace KeshipinXr
             var fallen = boardLock.Frame.ToLocal(erasers[1].Body.position);
             var tilt = Vector3.Angle(erasers[1].Body.rotation * Vector3.up, boardLock.Frame.Up);
             Check("knocked eraser falls and tumbles: height " + Cm(fallen.y) + " tilt " + tilt.ToString("F0") + " deg", hit.TargetOff && fallen.y < -0.1f);
+        }
+
+        void VerifyPlanInputs()
+        {
+            const float room = 0.05f;
+            const float transfer = 0.5f;
+            var near = CpuShotPlan.For(0.05f, room, transfer, 1f);
+            var far = CpuShotPlan.For(0.15f, room, transfer, 1f);
+            var deep = CpuShotPlan.For(0.05f, 0.12f, transfer, 1f);
+            var unreachable = CpuShotPlan.For(0.05f, 0.4f, transfer, 1f);
+            Note("max power near " + near.MaxDistance.ToString("F3") + ", longer gap " + far.MaxDistance.ToString("F3") + ", more edge room " + deep.MaxDistance.ToString("F3") + ", unreachable " + unreachable.MaxDistance.ToString("F3"));
+            Check("a longer gap raises max power", near.CanKnockOff && far.CanKnockOff && far.MaxDistance > near.MaxDistance);
+            Check("more edge room raises max power", deep.CanKnockOff && deep.MaxDistance > near.MaxDistance);
+            Check("an unreachable knock-off uses the strongest push", !unreachable.CanKnockOff && Mathf.Approximately(unreachable.MaxDistance, ShotPhysics.MaxSlide));
+            Check("max power leaves a margin over the predicted knock-off", near.MaxDistance > near.KnockOffDistance && near.MinDistance < near.KnockOffDistance);
+
+            PoseEraser(0, new Vector3(0.05f, 0f, -0.08f));
+            PoseEraser(1, new Vector3(0.02f, 0f, 0.06f), 20f);
+            Physics.SyncTransforms();
+            var plan = PlanCpu();
+            var draws = new List<float>();
+            for (var i = 0; i < 40; i++)
+            {
+                cpu.BeginTurn(erasers[1], erasers[0], obstacles, ice, boardLock.Frame);
+                draws.Add(ShotPhysics.DistanceForPower(cpu.Shot.Power01));
+            }
+
+            cpu.Cancel();
+            var low = Mathf.Min(draws.ToArray());
+            var high = Mathf.Max(draws.ToArray());
+            Check("40 draws span " + Cm(low) + " to " + Cm(high) + " inside " + Cm(plan.MinDistance) + " to " + Cm(plan.MaxDistance), low >= plan.MinDistance - 0.0001f && high <= plan.MaxDistance + 0.0001f && high - low > (plan.MaxDistance - plan.MinDistance) * 0.5f);
+        }
+
+        CpuShotPlan PlanCpu()
+        {
+            var frame = boardLock.Frame;
+            return CpuShotPlan.Choose(erasers[1].FootprintOn(frame), erasers[0].FootprintOn(frame), obstacles.ConvertAll(o => o.FootprintOn(frame)), ice);
+        }
+
+        void VerifyCpuShots()
+        {
+            const int situations = 2000;
+            var random = new System.Random(7);
+            float Range(float half) => (float)(random.NextDouble() * 2.0 - 1.0) * half;
+            var reachable = 0;
+            var atMax = 0;
+            var drawn = 0;
+            var selfFalls = 0;
+            var easy = new Vector2Int();
+            var hard = new Vector2Int();
+            for (var i = 0; i < situations; i++)
+            {
+                var cpuAt = new Vector3(Range(0.27f), 0f, Range(0.17f));
+                var playerAt = new Vector3(Range(0.27f), 0f, Range(0.17f));
+                var cpuYaw = Range(180f);
+                var playerYaw = Range(180f);
+                if (Vector3.Distance(cpuAt, playerAt) < 0.05f)
+                {
+                    continue;
+                }
+
+                PoseEraser(1, cpuAt, cpuYaw);
+                PoseEraser(0, playerAt, playerYaw);
+                Physics.SyncTransforms();
+                var plan = PlanCpu();
+                var direction = new Vector3(plan.Direction.x, 0f, plan.Direction.y);
+                var power = Mathf.Lerp(plan.MinDistance, plan.MaxDistance, (float)random.NextDouble());
+                var shot = RunTrial(cpuAt, playerAt, direction, ShotPhysics.PowerForDistance(power), playerYaw, 1, cpuYaw);
+                selfFalls += shot.ShooterOff && !shot.TargetOff ? 1 : 0;
+                if (!plan.CanKnockOff)
+                {
+                    drawn += shot.TargetOff ? 1 : 0;
+                    continue;
+                }
+
+                reachable++;
+                atMax += RunTrial(cpuAt, playerAt, direction, ShotPhysics.PowerForDistance(plan.MaxDistance), playerYaw, 1, cpuYaw).TargetOff ? 1 : 0;
+                var off = shot.TargetOff ? 1 : 0;
+                if (plan.MaxDistance < 0.2f)
+                {
+                    easy += new Vector2Int(off, 1);
+                }
+                else
+                {
+                    hard += new Vector2Int(off, 1);
+                }
+            }
+
+            var hits = easy.x + hard.x;
+            Check("max power knocks off in " + Rate(atMax, reachable) + " of reachable situations", atMax >= reachable * 0.9f);
+            Check("drawn power knocks off in " + Rate(hits, reachable), hits >= reachable * 0.3f && hits <= reachable * 0.4f);
+            Check("short and near-edge shots knock off more: " + Rate(easy.x, easy.y) + " against " + Rate(hard.x, hard.y), easy.x * hard.y > hard.x * easy.y);
+            Check("CPU falls by itself in " + Rate(selfFalls, situations), selfFalls <= situations * 0.01f);
+            Note("unreachable situations knocked off anyway: " + drawn + ", all situations " + Rate(hits + drawn, situations));
+        }
+
+        void NoteMatches()
+        {
+            var random = new System.Random(11);
+            var shots = 0;
+            var knockOffs = 0;
+            var selfFalls = 0;
+            var playerKnockOffs = 0;
+            var playerShots = 0;
+            for (var match = 0; match < 60; match++)
+            {
+                var at = new[] { new Vector3(0f, 0f, -0.12f), new Vector3(0f, 0f, 0.12f) };
+                var yaw = new float[2];
+                for (var turn = 0; turn < 24; turn++)
+                {
+                    var side = turn % 2;
+                    PoseEraser(0, at[0], yaw[0]);
+                    PoseEraser(1, at[1], yaw[1]);
+                    Physics.SyncTransforms();
+                    Vector3 direction;
+                    float power;
+                    if (side == 0)
+                    {
+                        direction = Quaternion.Euler(0f, (float)(random.NextDouble() * 12.0 - 6.0), 0f) * (at[1] - at[0]).normalized;
+                        power = 0.4f + 0.6f * (float)random.NextDouble();
+                        playerShots++;
+                    }
+                    else
+                    {
+                        var plan = PlanCpu();
+                        direction = new Vector3(plan.Direction.x, 0f, plan.Direction.y);
+                        power = ShotPhysics.PowerForDistance(Mathf.Lerp(plan.MinDistance, plan.MaxDistance, (float)random.NextDouble()));
+                        shots++;
+                    }
+
+                    var trial = RunTrial(at[side], at[1 - side], direction, power, yaw[1 - side], side, yaw[side]);
+                    if (trial.TargetOff || trial.ShooterOff)
+                    {
+                        knockOffs += side == 1 && trial.TargetOff ? 1 : 0;
+                        selfFalls += side == 1 && !trial.TargetOff ? 1 : 0;
+                        playerKnockOffs += side == 0 && trial.TargetOff ? 1 : 0;
+                        break;
+                    }
+
+                    for (var i = 0; i < 2; i++)
+                    {
+                        at[i] = boardLock.Frame.ToLocal(erasers[i].Body.position);
+                        at[i].y = 0f;
+                        yaw[i] = erasers[i].FootprintOn(boardLock.Frame).Yaw * Mathf.Rad2Deg;
+                    }
+                }
+            }
+
+            Note("60 simulated matches: CPU knock-offs per shot " + Rate(knockOffs, shots) + ", CPU self-falls " + selfFalls + ", player with 6 deg aim error " + Rate(playerKnockOffs, playerShots));
+        }
+
+        void VerifyBlockedCpu()
+        {
+            AddObstacle(ObstacleKind.Cup, new Vector3(0f, 0f, 0.02f));
+            Physics.SyncTransforms();
+            var cpuAt = new Vector3(0f, 0f, 0.12f);
+            var playerAt = new Vector3(0.01f, 0f, -0.12f);
+            PoseEraser(1, cpuAt);
+            PoseEraser(0, playerAt);
+            Physics.SyncTransforms();
+            var plan = PlanCpu();
+            var straight = new Vector2(playerAt.x - cpuAt.x, playerAt.z - cpuAt.z);
+            var shot = RunTrial(cpuAt, playerAt, new Vector3(plan.Direction.x, 0f, plan.Direction.y), ShotPhysics.PowerForDistance(plan.MaxDistance), 0f, 1);
+            Check("a cup in the way turns the CPU aim " + Vector2.Angle(straight, plan.Direction).ToString("F0") + " deg and it stays on the board", Vector2.Angle(straight, plan.Direction) > 3f && !shot.ShooterOff);
+            RemoveObstaclesNow();
+        }
+
+        static string Rate(int count, int total)
+        {
+            return (100f * count / Mathf.Max(1, total)).ToString("F0") + "% (" + count + "/" + total + ")";
         }
 
         static string Describe(Trial hit)

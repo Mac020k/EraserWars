@@ -1,25 +1,41 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace KeshipinXr
 {
     public sealed class CpuOpponent : MonoBehaviour
     {
+        const float TelegraphSeconds = 2.5f;
+
         public bool Telegraphing { get; private set; }
+        public float SecondsLeft { get; private set; }
         public ShotCommand Shot { get; private set; }
 
-        float fireAt;
-
-        public void BeginTurn(XrEraser cpu, XrEraser player, BoardFrame board)
+        public void BeginTurn(XrEraser cpu, XrEraser player, IReadOnlyList<DeskObstacleActor> obstacles, IceFieldController ice, BoardFrame board)
         {
-            Shot = Plan(cpu, player, board);
+            var blocks = new List<Footprint>(obstacles.Count);
+            for (var i = 0; i < obstacles.Count; i++)
+            {
+                blocks.Add(obstacles[i].FootprintOn(board));
+            }
+
+            var plan = CpuShotPlan.Choose(cpu.FootprintOn(board), player.FootprintOn(board), blocks, ice);
+            Shot = new ShotCommand
+            {
+                LocalDirection = new Vector3(plan.Direction.x, 0f, plan.Direction.y),
+                Power01 = ShotPhysics.PowerForDistance(Random.Range(plan.MinDistance, plan.MaxDistance)),
+                Kind = ShotKind.Flick,
+                EraserIndex = cpu.Index
+            };
             Telegraphing = true;
-            fireAt = Time.unscaledTime + 0.85f;
+            SecondsLeft = TelegraphSeconds;
         }
 
-        public bool TryFire(out ShotCommand shot)
+        public bool Tick(float dt, out ShotCommand shot)
         {
             shot = Shot;
-            if (!Telegraphing || Time.unscaledTime < fireAt)
+            SecondsLeft -= dt;
+            if (!Telegraphing || SecondsLeft > 0f)
             {
                 return false;
             }
@@ -31,44 +47,6 @@ namespace KeshipinXr
         public void Cancel()
         {
             Telegraphing = false;
-        }
-
-        static ShotCommand Plan(XrEraser cpu, XrEraser player, BoardFrame board)
-        {
-            var cpuLocal = board.ToLocal(cpu.transform.position);
-            var playerLocal = board.ToLocal(player.transform.position);
-            var toPlayer = playerLocal - cpuLocal;
-            toPlayer.y = 0f;
-            if (toPlayer.sqrMagnitude < 0.0001f)
-            {
-                toPlayer = Vector3.forward;
-            }
-
-            toPlayer.Normalize();
-            var playerEdge = EdgeDistance(playerLocal);
-            var cpuEdge = EdgeDistance(cpuLocal);
-            var power = 0.42f + Mathf.Clamp01(1f - playerEdge / 0.2f) * 0.35f;
-            if (cpuEdge < 0.06f)
-            {
-                power *= 0.7f;
-                var inward = -new Vector3(Mathf.Sign(cpuLocal.x) * 0.35f, 0f, Mathf.Sign(cpuLocal.z) * 0.35f);
-                toPlayer = (toPlayer + inward).normalized;
-            }
-
-            return new ShotCommand
-            {
-                LocalDirection = toPlayer,
-                Power01 = Mathf.Clamp01(power),
-                Kind = ShotKind.Flick,
-                EraserIndex = cpu.Index
-            };
-        }
-
-        static float EdgeDistance(Vector3 local)
-        {
-            var dx = BoardFrame.WidthMeters * 0.5f - Mathf.Abs(local.x);
-            var dz = BoardFrame.DepthMeters * 0.5f - Mathf.Abs(local.z);
-            return Mathf.Min(dx, dz);
         }
     }
 }

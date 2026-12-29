@@ -3,11 +3,10 @@ using UnityEngine;
 
 namespace KeshipinXr
 {
-    /// <summary>An eraser seen from above, in board-local metres (x right, y forward) and radians of yaw.</summary>
+    /// <summary>An eraser or obstacle seen from above, in board-local metres (x right, y forward) and radians of yaw.</summary>
     public struct Footprint
     {
-        public static readonly Vector2 HalfSize = new Vector2(XrEraser.Length, XrEraser.Width) * 0.5f;
-
+        public Vector2 HalfSize;
         public Vector2 Centre;
         public float Yaw;
 
@@ -21,7 +20,7 @@ namespace KeshipinXr
 
         public Footprint After(PlanarMotion motion, float seconds)
         {
-            return new Footprint { Centre = Centre + motion.Velocity * seconds, Yaw = Yaw + motion.Spin * seconds };
+            return new Footprint { HalfSize = HalfSize, Centre = Centre + motion.Velocity * seconds, Yaw = Yaw + motion.Spin * seconds };
         }
     }
 
@@ -41,6 +40,23 @@ namespace KeshipinXr
         public Vector2 Point;
         public Vector2 Normal;
         public float Depth;
+    }
+
+    /// <summary>What a straight shot does to its target, per unit of striker speed at contact and before the punch fades.</summary>
+    public struct HitForecast
+    {
+        public float Travel;
+        public Footprint Target;
+        public Vector2 TargetVelocity;
+        public Vector2 StrikerVelocity;
+        public Vector2 StrikerCentre;
+
+        /// <summary>Share of the striker's remaining slide that the target receives after the striker has used up the given slide.</summary>
+        public float Transfer(float slid)
+        {
+            var punch = ShotPhysics.Punch(slid);
+            return TargetVelocity.sqrMagnitude * punch * punch;
+        }
     }
 
     public struct EraserHit
@@ -107,16 +123,55 @@ namespace KeshipinXr
             return Mathf.Clamp01(distance / MaxSlide);
         }
 
-        /// <summary>Share of the striker's remaining slide that a square hit hands over after it has already slid this far.</summary>
-        public static float StraightTransfer(float slid)
-        {
-            var ratio = (1f + Restitution) * 0.5f * Punch(slid);
-            return ratio * ratio;
-        }
-
         public static float LaunchSpin(Footprint shooter, Vector2 direction)
         {
             return LaunchSpinPerMetre * 2f * Vector2.Dot(direction, shooter.LongAxis) * Vector2.Dot(direction, shooter.ShortAxis);
+        }
+
+        /// <summary>Slides the shooter along a direction, turning as a real launch does, until it touches something.</summary>
+        public static float TravelToContact(Footprint shooter, Footprint other, Vector2 direction, float limit)
+        {
+            const float coarse = 0.004f;
+            const float fine = 0.0005f;
+            var perMetre = new PlanarMotion { Velocity = direction, Spin = LaunchSpin(shooter, direction) };
+            for (var travel = 0f; travel <= limit; travel += coarse)
+            {
+                if (!TryContact(shooter.After(perMetre, travel), other, out _))
+                {
+                    continue;
+                }
+
+                while (travel > 0f && TryContact(shooter.After(perMetre, travel - fine), other, out _))
+                {
+                    travel -= fine;
+                }
+
+                return Mathf.Max(0f, travel);
+            }
+
+            return float.PositiveInfinity;
+        }
+
+        public static bool TryForecast(Footprint shooter, Footprint target, Vector2 direction, float limit, out HitForecast forecast)
+        {
+            forecast = new HitForecast { Travel = TravelToContact(shooter, target, direction, limit), Target = target };
+            if (float.IsPositiveInfinity(forecast.Travel))
+            {
+                return false;
+            }
+
+            var striking = new PlanarMotion { Velocity = direction, Spin = LaunchSpin(shooter, direction) };
+            var struck = new PlanarMotion();
+            var striker = shooter.After(striking, forecast.Travel);
+            if (!TryContact(striker, target, out var contact) || Resolve(contact, striker, target, ref striking, ref struck, 0f) <= 0f)
+            {
+                return false;
+            }
+
+            forecast.TargetVelocity = struck.Velocity;
+            forecast.StrikerVelocity = striking.Velocity;
+            forecast.StrikerCentre = striker.Centre;
+            return true;
         }
 
         public static bool TryContact(Footprint a, Footprint b, out FootprintContact contact)
@@ -257,7 +312,7 @@ namespace KeshipinXr
         }
 
         /// <summary>A flick loses its snap as it slides, so long shots push instead of launching.</summary>
-        static float Punch(float slid)
+        public static float Punch(float slid)
         {
             return Mathf.Exp(-slid / PunchFade);
         }
@@ -278,8 +333,8 @@ namespace KeshipinXr
             for (var i = 0; i < 4; i++)
             {
                 var point = corner.Centre - face.Centre
-                    + corner.LongAxis * (i < 2 ? Footprint.HalfSize.x : -Footprint.HalfSize.x)
-                    + corner.ShortAxis * (i % 2 == 0 ? Footprint.HalfSize.y : -Footprint.HalfSize.y);
+                    + corner.LongAxis * (i < 2 ? corner.HalfSize.x : -corner.HalfSize.x)
+                    + corner.ShortAxis * (i % 2 == 0 ? corner.HalfSize.y : -corner.HalfSize.y);
                 var weight = Mathf.Max(0f, plane - Vector2.Dot(point, normal) - deepest + ContactSoftness);
                 weights += weight;
                 along += weight * Mathf.Clamp(Vector2.Dot(point, tangent), -halfWidth, halfWidth);

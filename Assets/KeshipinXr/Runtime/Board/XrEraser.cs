@@ -145,7 +145,7 @@ namespace KeshipinXr
         {
             var local = board.ToLocal(Body.position);
             var axis = board.DirectionToLocal(Body.rotation * Vector3.right);
-            return new Footprint { Centre = new Vector2(local.x, local.z), Yaw = Mathf.Atan2(-axis.z, axis.x) };
+            return new Footprint { HalfSize = new Vector2(Length, Width) * 0.5f, Centre = new Vector2(local.x, local.z), Yaw = Mathf.Atan2(-axis.z, axis.x) };
         }
 
         public PlanarMotion MotionOn(BoardFrame board)

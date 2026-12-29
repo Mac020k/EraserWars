@@ -84,6 +84,14 @@ namespace KeshipinXr
             PlayAppear();
         }
 
+        public Footprint FootprintOn(BoardFrame board)
+        {
+            var local = board.ToLocal(transform.position);
+            var axis = board.DirectionToLocal(transform.right);
+            var size = GetComponent<BoxCollider>().size;
+            return new Footprint { HalfSize = new Vector2(size.x, size.z) * 0.5f, Centre = new Vector2(local.x, local.z), Yaw = Mathf.Atan2(-axis.z, axis.x) };
+        }
+
         public void BeginHold()
         {
             Held = true;

@@ -525,7 +525,7 @@ namespace KeshipinXr
 
                     break;
                 case MatchPhase.CpuTurn:
-                    if (cpu.TryFire(out var shot) && !erasers[1].Fallen)
+                    if (cpu.Tick(Time.deltaTime, out var shot) && !erasers[1].Fallen)
                     {
                         Fire(shot);
                     }
@@ -648,7 +648,7 @@ namespace KeshipinXr
 
             CancelAim();
             phase = MatchPhase.CpuTurn;
-            cpu.BeginTurn(erasers[1], erasers[0], boardLock.Frame);
+            cpu.BeginTurn(erasers[1], erasers[0], obstacles, ice, boardLock.Frame);
         }
 
         void BeginPlayer()

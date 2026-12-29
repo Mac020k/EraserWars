@@ -53,6 +53,14 @@ namespace KeshipinXr
                 && Mathf.Abs(local.z) <= DepthMeters * 0.5f + margin;
         }
 
+        /// <summary>Distance from a point on the board to the edge along a unit direction.</summary>
+        public static float RoomAlong(Vector2 from, Vector2 direction)
+        {
+            var x = Mathf.Abs(direction.x) < 0.0001f ? float.MaxValue : (WidthMeters * 0.5f - from.x * Mathf.Sign(direction.x)) / Mathf.Abs(direction.x);
+            var z = Mathf.Abs(direction.y) < 0.0001f ? float.MaxValue : (DepthMeters * 0.5f - from.y * Mathf.Sign(direction.y)) / Mathf.Abs(direction.y);
+            return Mathf.Max(0f, Mathf.Min(x, z));
+        }
+
         public static Quaternion RotationFromCorners(Vector3 first, Vector3 second, Vector3 planeUp)
         {
             var along = second - first;

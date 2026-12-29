@@ -75,6 +75,20 @@ namespace KeshipinXr
             return travel;
         }
 
+        /// <summary>Desk slide a shot spends to cover a real distance, ice included.</summary>
+        public float SlideFor(float travel, Vector2 from, Vector2 direction)
+        {
+            const float step = 0.005f;
+            var slide = 0f;
+            for (var at = 0f; at < travel; at += step)
+            {
+                var length = Mathf.Min(step, travel - at);
+                slide += ContainsLocal(from + direction * at) ? length * ShotPhysics.IceDeceleration / ShotPhysics.DeskDeceleration : length;
+            }
+
+            return slide;
+        }
+
         bool ContainsLocal(Vector2 local)
         {
             for (var i = 0; i < patches.Count; i++)
