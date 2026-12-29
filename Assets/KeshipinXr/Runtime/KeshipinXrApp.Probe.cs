@@ -128,7 +128,7 @@ namespace KeshipinXr
             PlaceErasers();
             erasers[1].ResetPose(boardLock.Frame.ToWorld(new Vector3(0f, XrEraser.Height * 0.5f, -0.03f)), boardLock.Frame.Rotation);
             Physics.SyncTransforms();
-            Fire(new ShotCommand { LocalDirection = Vector3.forward, Power01 = 1f, Kind = ShotKind.PinchPull });
+            Fire(new ShotCommand { LocalDirection = Vector3.forward, Power01 = 0.5f, Kind = ShotKind.PinchPull });
             probeTargetHit = null;
             var limit = Time.time + 3f;
             while (!probeTargetHit.HasValue && Time.time < limit)
@@ -155,19 +155,9 @@ namespace KeshipinXr
                 yield return null;
             }
 
-            if (phase == MatchPhase.CpuTurn)
-            {
-                yield return null;
-                Capture("10-cpu");
-            }
-
-            if (screen == AppScreen.Play && !File.Exists(ProbeFolder + "/10-cpu.png"))
-            {
-                PlaceErasers();
-                BeginCpu();
-                yield return null;
-                Capture("10-cpu");
-            }
+            Check("the CPU turn follows the hit", phase == MatchPhase.CpuTurn);
+            yield return null;
+            Capture("10-cpu");
 
             yield return VerifyFeedback();
 
@@ -204,7 +194,7 @@ namespace KeshipinXr
         {
             yield return new WaitForSeconds(0.6f);
             var target = new GameObject("ProbeEraser").AddComponent<XrEraser>();
-            target.Build(0, XrPalette.SleeveRed);
+            target.Build(0, TurnStyle.Accent(0));
             target.ResetPose(new Vector3(5f, 5f, 5f), Quaternion.identity);
             target.Body.useGravity = false;
             var evt = new FeedbackEvent { Kind = FeedbackKind.Hit, Tier = FeedbackTier.Medium, Strength01 = 0.5f, WorldPoint = target.transform.position, WorldNormal = Vector3.forward, Target = target.transform };

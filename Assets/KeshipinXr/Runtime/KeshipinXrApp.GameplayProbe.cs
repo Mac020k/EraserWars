@@ -44,6 +44,10 @@ namespace KeshipinXr
             yield return VerifyPull();
             yield return VerifyLiveHit();
             Capture("24-cpu-turn");
+            Check("the CPU HUD uses its accent and counts down: " + hudText.text, hudText.color == TurnStyle.Accent(1) && hudText.text.Contains("秒"));
+            viewCamera.backgroundColor = new Color(0.72f, 0.53f, 0.34f);
+            Capture("24b-cpu-turn-wood");
+            viewCamera.backgroundColor = Color.black;
 
             BeginManualPhysics();
             VerifySlides();
@@ -61,7 +65,12 @@ namespace KeshipinXr
         IEnumerator VerifyPull()
         {
             var frame = boardLock.Frame;
+            yield return null;
             Capture("20-player-turn");
+            Check("the player HUD uses the player accent", hudText.color == TurnStyle.Accent(0) && hudText.text.Contains("秒"));
+            viewCamera.backgroundColor = new Color(0.72f, 0.53f, 0.34f);
+            Capture("20b-player-turn-wood");
+            viewCamera.backgroundColor = Color.black;
             settings.ShotStrength = 0.8f;
             var rest = frame.ToLocal(erasers[0].transform.position);
             var drift = 0f;
@@ -85,9 +94,11 @@ namespace KeshipinXr
             hands.Probe.Held = false;
             yield return null;
             yield return null;
+            Check("the launch stretches the visual " + erasers[0].Visual.localScale.ToString("F2"), erasers[0].Visual.localScale.x > 1.05f);
             Check("releasing the pull fires", phase == MatchPhase.Simulating && !AllSettled() && !aimArrow.Visible);
             yield return new WaitForSeconds(0.1f);
             Capture("22-flight");
+            Check("the HUD keeps the shooter's color in flight", hudText.color == TurnStyle.Accent(0));
             var settledEarly = false;
             var limit = Time.time + 5f;
             while (phase == MatchPhase.Simulating && Time.time < limit)
@@ -128,6 +139,7 @@ namespace KeshipinXr
 
         IEnumerator VerifyLiveHit()
         {
+            var frame = boardLock.Frame;
             PoseEraser(0, new Vector3(-0.08f, 0f, -0.05f));
             PoseEraser(1, new Vector3(-0.06f, 0f, 0.03f), 25f);
             probeTargetHit = null;
@@ -140,6 +152,7 @@ namespace KeshipinXr
 
             yield return new WaitForSeconds(0.08f);
             Capture("23-after-hit");
+            Check("the struck visual hops " + (erasers[1].Visual.localPosition.y * 1000f).ToString("F1") + " mm while its body stays down", erasers[1].Visual.localPosition.y > 0.002f && Mathf.Abs(frame.ToLocal(erasers[1].Body.position).y - XrEraser.Height * 0.5f) < 0.001f);
             while (phase == MatchPhase.Simulating && Time.time < limit)
             {
                 yield return null;

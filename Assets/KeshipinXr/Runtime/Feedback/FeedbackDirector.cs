@@ -102,7 +102,7 @@ namespace KeshipinXr
                 }
             }
 
-            if (!DisableHitstop && profile.HitstopSeconds > 0f && evt.Target != null)
+            if (!DisableHitstop && evt.Kind != FeedbackKind.Release && profile.HitstopSeconds > 0f && evt.Target != null)
             {
                 var eraser = evt.Target.GetComponent<XrEraser>();
                 eraser?.BeginHitstop(profile.HitstopSeconds);

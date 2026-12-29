@@ -73,6 +73,21 @@ tools/
 `KeshipinXr.Runtime` and `KeshipinXr.Editor` are the only game assemblies.
 PC folders such as `Assets/_Project`, classroom scenes, Fish-Net, and Steam files are not on this branch.
 
+## Gameplay
+
+Pull back from your eraser and release to shoot, or charge a finger flick.
+The eraser stays still while you pull, and an arrow shows the direction and how far it would slide.
+
+`Runtime/Core/ShotPhysics.cs` measures shot power as free-slide distance, up to 47 cm on the desk.
+The aim arrow, the match, and the CPU all use it, so what the arrow shows is what the eraser does.
+Hits lose strength the farther the striker has already slid. An opening shot across the board only nudges the other eraser, and a close hit can knock it off.
+
+`Runtime/Match/CpuShotPlan.cs` sets the CPU's power range from the gap to you, the room behind you, and whether one shot can knock you off.
+The CPU then draws a random power from that range.
+Your shot strength setting does not affect the CPU.
+
+Coral marks your turn and light blue marks the CPU's turn. `Runtime/Core/TurnStyle.cs` holds both colors.
+
 ## Visuals and UI
 
 The board models in `Assets/KeshipinXr/Resources/KeshipinXr/Models/` are exported from the geometry in the proposal's concept renders.
@@ -92,8 +107,9 @@ Text uses Zen Kaku Gothic New, whose license is in `Resources/KeshipinXr/Fonts/O
 
 ## Verify in the Editor
 
+`KeshipinXr.Editor.XrPlayProbe.RunGameplay` checks shot distances, hits, the pull, turn colors, and the CPU's knock-off rate.
 `KeshipinXr.Editor.XrPlayProbe.RunVerification` plays through the scenes in batch mode and drives input from code.
-It writes a report and screenshots to `Logs/keshipin-verify/`.
+Both write a report and screenshots to `Logs/keshipin-verify/`, and exit with 0 when every check passes.
 
 ```powershell
 & 'C:\Program Files\Unity\Hub\Editor\6000.6.9f1\Editor\Unity.exe' -batchmode -projectPath . -executeMethod KeshipinXr.Editor.XrPlayProbe.RunVerification -logFile Logs\verify.log

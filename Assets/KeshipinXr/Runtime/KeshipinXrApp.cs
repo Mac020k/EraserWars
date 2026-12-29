@@ -25,6 +25,7 @@ namespace KeshipinXr
         FingerFlickController flick;
         CpuOpponent cpu;
         AimArrow aimArrow;
+        TurnMarker turnMarker;
         IceFieldController ice;
         FeedbackDirector feedback;
         XrAudio audio;
@@ -33,6 +34,7 @@ namespace KeshipinXr
         Canvas menuCanvas;
         Canvas hudCanvas;
         Text hudText;
+        UiGlassGraphic hudPanel;
         WorldButton[] menuButtons;
         AppScreen screen = AppScreen.MainMenu;
         MatchPhase phase = MatchPhase.PlaceBoard;
@@ -77,6 +79,7 @@ namespace KeshipinXr
             TickWatch();
             TickScreen();
             TickAim();
+            TickTurnMarker();
             TickHud();
             WristWatchController.ProbePress = false;
         }
@@ -147,6 +150,8 @@ namespace KeshipinXr
             cpu = gameObject.AddComponent<CpuOpponent>();
             aimArrow = new GameObject("AimArrow").AddComponent<AimArrow>();
             aimArrow.Build();
+            turnMarker = new GameObject("TurnMarker").AddComponent<TurnMarker>();
+            turnMarker.Build();
             ice = gameObject.AddComponent<IceFieldController>();
             ice.Bind(boardLock.Frame);
             audio = gameObject.AddComponent<XrAudio>();
@@ -163,15 +168,15 @@ namespace KeshipinXr
         void SpawnErasers()
         {
             erasers.Clear();
-            erasers.Add(CreateEraser(0, XrPalette.SleeveRed));
-            erasers.Add(CreateEraser(1, XrPalette.SleeveBlue));
+            erasers.Add(CreateEraser(0));
+            erasers.Add(CreateEraser(1));
         }
 
-        XrEraser CreateEraser(int index, Color color)
+        XrEraser CreateEraser(int index)
         {
             var go = new GameObject(index == 0 ? "PlayerEraser" : "CpuEraser");
             var eraser = go.AddComponent<XrEraser>();
-            eraser.Build(index, color);
+            eraser.Build(index, TurnStyle.Accent(index));
             go.AddComponent<EraserCollisionRelay>().Bind(this, eraser);
             go.SetActive(false);
             return eraser;
@@ -577,6 +582,22 @@ namespace KeshipinXr
             {
                 aimArrow.Hide();
             }
+        }
+
+        /// <summary>The side the board and HUD are colored for: whoever aims, or whoever shot last while things still move.</summary>
+        int TurnSide => phase == MatchPhase.CpuTurn ? 1 : phase == MatchPhase.Simulating ? lastShotIndex : 0;
+
+        void TickTurnMarker()
+        {
+            if (screen != AppScreen.Play || phase == MatchPhase.Simulating || phase == MatchPhase.GameOver)
+            {
+                turnMarker.Hide();
+                return;
+            }
+
+            var frame = boardLock.Frame;
+            var centre = erasers[TurnSide].FootprintOn(frame).Centre;
+            turnMarker.Show(frame.ToWorld(new Vector3(centre.x, 0.003f, centre.y)), frame.Up, TurnStyle.Accent(TurnSide), !settings.ReduceEffects);
         }
 
         void ShowAim(int side, Vector3 localDirection, float power01)
@@ -1028,12 +1049,17 @@ namespace KeshipinXr
                 return;
             }
 
-            var position = boardLock.Frame.ToWorld(new Vector3(0f, 0.05f, BoardFrame.DepthMeters * 0.5f + 0.05f));
+            var position = boardLock.Frame.ToWorld(new Vector3(0f, 0.07f, BoardFrame.DepthMeters * 0.5f + 0.05f));
             hudCanvas.transform.SetPositionAndRotation(position, Quaternion.LookRotation(position - viewCamera.transform.position, Vector3.up));
+            var accent = TurnStyle.Accent(TurnSide);
+            var tint = Color.Lerp(UiTokens.RegularFill, accent, 0.14f);
+            tint.a = UiTokens.RegularFill.a;
+            hudText.color = accent;
+            hudPanel.color = tint;
             switch (phase)
             {
                 case MatchPhase.PlayerTurn:
-                    hudText.text = settings.T("あなたの番  ", "Your turn  ") + Mathf.CeilToInt(Mathf.Max(0f, turnTimer)) + settings.T(" 秒", " s");
+                    hudText.text = settings.T("あなたの番  ", "Your turn  ") + Seconds(turnTimer);
                     break;
                 case MatchPhase.CardTargeting:
                     hudText.text = settings.T("凍らせる場所を選ぶ", "Choose where to freeze");
@@ -1042,7 +1068,7 @@ namespace KeshipinXr
                     hudText.text = settings.T("止まるまで待つ", "Wait for it to stop");
                     break;
                 case MatchPhase.CpuTurn:
-                    hudText.text = settings.T("CPU の番", "CPU's turn");
+                    hudText.text = settings.T("CPU の番  ", "CPU's turn  ") + Seconds(cpu.SecondsLeft);
                     break;
                 case MatchPhase.PlaceBoard:
                 case MatchPhase.PlaceObstacles:
@@ -1051,6 +1077,11 @@ namespace KeshipinXr
                 default:
                     throw new System.ArgumentOutOfRangeException(nameof(phase), phase, null);
             }
+        }
+
+        string Seconds(float left)
+        {
+            return Mathf.CeilToInt(Mathf.Max(0f, left)) + settings.T(" 秒", " s");
         }
 
         void TickDesktopCamera()
@@ -1147,6 +1178,7 @@ namespace KeshipinXr
             return null;
         }
 
+        static readonly Vector2 HudSize = new Vector2(520f, 104f);
         const float MenuWidth = 440f;
         const float MenuButtonWidth = MenuWidth - UiTokens.Space32 * 2f;
 
@@ -1166,9 +1198,9 @@ namespace KeshipinXr
                 menuButtons[i] = WorldButton.Create(menuCanvas.transform, "m" + i);
             }
 
-            hudCanvas = WorldCanvasFactory.Create("HudCanvas", null, new Vector2(300f, 56f));
-            WorldCanvasFactory.AddPanel(hudCanvas.transform, new Vector2(300f, 56f));
-            hudText = WorldCanvasFactory.AddLabel(hudCanvas.transform, "HudText", new Vector2(280f, 56f), Vector2.zero, UiTokens.ButtonText, TextAnchor.MiddleCenter, UiTokens.Label);
+            hudCanvas = WorldCanvasFactory.Create("HudCanvas", null, HudSize);
+            hudPanel = WorldCanvasFactory.AddPanel(hudCanvas.transform, HudSize);
+            hudText = WorldCanvasFactory.AddLabel(hudCanvas.transform, "HudText", HudSize, Vector2.zero, UiTokens.HudSize, TextAnchor.MiddleCenter, UiTokens.Label, true);
         }
 
         void SetMenu(string title, string a, string b, string c, string d, string e)

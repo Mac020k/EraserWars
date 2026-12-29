@@ -35,6 +35,7 @@ namespace KeshipinXr
         public const float Hit = 60f;
         public const float ButtonHeight = 64f;
         public const float TitleSize = 36f;
+        public const float HudSize = 46f;
         public const float BodySize = 22f;
         public const float ButtonText = 24f;
         public const float PressScale = 0.97f;

@@ -222,9 +222,10 @@ namespace KeshipinXr
             }
         }
 
+        /// <summary>Holds the squash at its peak for the hitstop, then springs back.</summary>
         public void Squash(Vector3 worldNormal, float amount)
         {
-            squash = new Pulse(transform.InverseTransformDirection(worldNormal).normalized, amount, Mathf.Max(Time.unscaledTime, hitstopUntil), 0.12f);
+            squash = new Pulse(transform.InverseTransformDirection(worldNormal).normalized, amount, Mathf.Max(Time.unscaledTime, hitstopUntil - 0.06f), 0.12f);
         }
 
         public void StretchLaunch(float strength01)
@@ -264,16 +265,14 @@ namespace KeshipinXr
             }
 
             Trail.emitting = OverBoard && Body.linearVelocity.sqrMagnitude > 0.0064f;
-            if (now >= hitstopUntil)
-            {
-                PoseVisual();
-            }
+            PoseVisual();
         }
 
         void PoseVisual()
         {
             var scale = new Vector3(1f + charge01 * 0.03f, 1f - charge01 * 0.12f, 1f + charge01 * 0.03f);
-            scale = Vector3.Scale(scale, Stretch(squash.Axis, -squash.Amount * 4f * squash.Progress * (1f - squash.Progress)));
+            var press = InHitstop ? 0.5f : squash.Progress;
+            scale = Vector3.Scale(scale, Stretch(squash.Axis, -squash.Amount * 4f * press * (1f - press)));
             var settle = 1f - launch.Progress;
             scale = Vector3.Scale(scale, Stretch(launch.Axis, launch.Amount * settle * Mathf.Cos(launch.Progress * Mathf.PI * 2f)));
             Visual.localScale = Vector3.Scale(visualRestScale, scale);
@@ -301,8 +300,6 @@ namespace KeshipinXr
     public static class XrPalette
     {
         public static readonly Color Rubber = new Color(0.95f, 0.95f, 0.93f);
-        public static readonly Color SleeveRed = new Color(0.95f, 0.07f, 0.16f);
-        public static readonly Color SleeveBlue = new Color(0.03f, 0.22f, 0.95f);
         public static readonly Color GhostCyan = new Color(0.12f, 0.68f, 1f, 0.38f);
         public static readonly Color WireCyan = new Color(0.25f, 0.86f, 1f, 1f);
         public static readonly Color Ice = new Color(0.45f, 0.85f, 1f, 0.7f);
