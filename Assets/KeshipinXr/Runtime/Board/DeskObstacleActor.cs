@@ -1,0 +1,115 @@
+using UnityEngine;
+
+namespace KeshipinXr
+{
+    public sealed class DeskObstacleActor : MonoBehaviour
+    {
+        public ObstacleKind Kind { get; private set; }
+        public bool Held { get; private set; }
+
+        Transform visual;
+        Vector3 restScale;
+        Rigidbody body;
+        float squashUntil;
+
+        public void Build(ObstacleKind kind)
+        {
+            Kind = kind;
+            body = gameObject.AddComponent<Rigidbody>();
+            body.isKinematic = true;
+            body.useGravity = false;
+            var collider = gameObject.AddComponent<BoxCollider>();
+            Vector3 size;
+            Color color;
+            switch (kind)
+            {
+                case ObstacleKind.Book:
+                    size = new Vector3(0.12f, 0.025f, 0.085f);
+                    color = new Color(0.45f, 0.18f, 0.16f);
+                    break;
+                case ObstacleKind.PencilCase:
+                    size = new Vector3(0.09f, 0.028f, 0.035f);
+                    color = new Color(0.18f, 0.32f, 0.55f);
+                    break;
+                case ObstacleKind.Ruler:
+                    size = new Vector3(0.16f, 0.006f, 0.022f);
+                    color = new Color(0.82f, 0.72f, 0.28f);
+                    break;
+                case ObstacleKind.Cup:
+                    size = new Vector3(0.04f, 0.05f, 0.04f);
+                    color = new Color(0.75f, 0.78f, 0.8f);
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(kind), kind, null);
+            }
+
+            collider.size = size;
+            var primitive = kind == ObstacleKind.Cup ? PrimitiveType.Cylinder : PrimitiveType.Cube;
+            var visualGo = GameObject.CreatePrimitive(primitive);
+            visualGo.name = "Visual";
+            visualGo.transform.SetParent(transform, false);
+            visualGo.transform.localScale = kind == ObstacleKind.Cup
+                ? new Vector3(size.x, size.y * 0.5f, size.z)
+                : size;
+            Destroy(visualGo.GetComponent<Collider>());
+            visualGo.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateLit(color);
+            visual = visualGo.transform;
+            restScale = visual.localScale;
+
+            var occlusion = GameObject.CreatePrimitive(primitive);
+            occlusion.name = "Occlusion";
+            occlusion.transform.SetParent(transform, false);
+            occlusion.transform.localScale = visual.localScale * 1.02f;
+            Destroy(occlusion.GetComponent<Collider>());
+            occlusion.GetComponent<Renderer>().sharedMaterial = XrMaterials.CreateOcclusion();
+        }
+
+        public void Place(Vector3 world, Quaternion rotation)
+        {
+            Held = false;
+            transform.SetPositionAndRotation(world, rotation);
+            PlayAppear();
+        }
+
+        public void BeginHold()
+        {
+            Held = true;
+        }
+
+        public void HoldAt(Vector3 world)
+        {
+            transform.position = world;
+        }
+
+        public void EndHold()
+        {
+            Held = false;
+        }
+
+        public void Bounce()
+        {
+            squashUntil = Time.unscaledTime + 0.1f;
+        }
+
+        void PlayAppear()
+        {
+            visual.localScale = restScale * 0.2f;
+        }
+
+        void Update()
+        {
+            if (visual == null)
+            {
+                return;
+            }
+
+            var target = restScale;
+            if (Time.unscaledTime < squashUntil)
+            {
+                target = new Vector3(restScale.x * 1.08f, restScale.y * 0.82f, restScale.z * 1.08f);
+            }
+
+            visual.localScale = Vector3.LerpUnclamped(visual.localScale, target, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
+        }
+    }
+}

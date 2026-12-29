@@ -6,7 +6,16 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/KeshipinXr/Scenes/KeshipinXr.unity
+    guid: 13c1eccd3b7316b4ab5d6376da34c63f
+  - enabled: 1
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
+  - enabled: 1
+    path: Assets/KeshipinXr/Scenes/FlickMeter.unity
+    guid: c5f7f980ca468184c873d44f6a9ac528
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
+    com.unity.xr.arfoundation.simulation_settings: {fileID: 11400000, guid: 4ab36f184224625488c7e1189c03b6fa, type: 2}
+    com.unity.xr.management.loader_settings: {fileID: 11400000, guid: 499e86b118c175445ab1ee5fa593c379, type: 2}
+    com.unity.xr.openxr.settings4: {fileID: 11400000, guid: 451d1396780660a48aabe062b8dcff70, type: 2}

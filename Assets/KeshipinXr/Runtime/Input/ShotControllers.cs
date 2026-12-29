@@ -1,0 +1,377 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace KeshipinXr
+{
+    public sealed class PinchPullController : MonoBehaviour
+    {
+        public bool Busy { get; private set; }
+
+        XrEraser held;
+        Vector3 grabPoint;
+        Vector3 restPoint;
+        float pull01;
+        LineRenderer band;
+        Transform stripeRoot;
+
+        public void BuildBand()
+        {
+            var go = new GameObject("PullBand");
+            go.transform.SetParent(transform, false);
+            band = go.AddComponent<LineRenderer>();
+            band.positionCount = 2;
+            band.startWidth = 0.006f;
+            band.endWidth = 0.004f;
+            band.sharedMaterial = XrMaterials.CreateUnlit(new Color(0.95f, 0.85f, 0.4f));
+            band.enabled = false;
+            stripeRoot = go.transform;
+        }
+
+        public bool Tick(
+            HandPoseReader hands,
+            BoardFrame board,
+            IReadOnlyList<XrEraser> erasers,
+            int playerIndex,
+            XrAudio audio,
+            FeedbackDirector feedback,
+            out ShotCommand shot)
+        {
+            shot = default;
+            if (!board.Locked)
+            {
+                Cancel(audio);
+                return false;
+            }
+
+            var pinchPoint = ResolvePinch(hands, out var pinching, out var tracked);
+            if (!tracked)
+            {
+                if (Busy)
+                {
+                    Cancel(audio);
+                }
+
+                return false;
+            }
+
+            if (!Busy && pinching)
+            {
+                held = FindNear(erasers, playerIndex, pinchPoint);
+                if (held != null)
+                {
+                    Busy = true;
+                    restPoint = held.transform.position;
+                    grabPoint = pinchPoint;
+                    pull01 = 0f;
+                    held.SetHeldPreview(restPoint, 0f, Vector3.forward);
+                    feedback.Play(new FeedbackEvent
+                    {
+                        Kind = FeedbackKind.Grab,
+                        Tier = FeedbackTier.Small,
+                        Strength01 = 0.2f,
+                        WorldPoint = restPoint,
+                        WorldNormal = Vector3.up,
+                        Material = HitMaterial.Eraser,
+                        Target = held.transform
+                    });
+                }
+            }
+
+            if (!Busy || held == null)
+            {
+                return false;
+            }
+
+            if (!pinching)
+            {
+                var direction = restPoint - pinchPoint;
+                direction.y = 0f;
+                if (direction.sqrMagnitude < 0.0001f)
+                {
+                    direction = board.Forward;
+                }
+
+                shot = new ShotCommand
+                {
+                    LocalDirection = board.DirectionToLocal(direction.normalized),
+                    Power01 = Mathf.Clamp01(pull01),
+                    LocalContact = board.ToLocal(held.transform.position),
+                    Kind = ShotKind.PinchPull,
+                    EraserIndex = held.Index
+                };
+                held.ReleaseHold();
+                ClearBand();
+                Busy = false;
+                held = null;
+                audio.StopLoop();
+                return shot.Power01 > 0.08f;
+            }
+
+            var pull = pinchPoint - grabPoint;
+            pull.y = 0f;
+            pull01 = Mathf.Clamp01(pull.magnitude / 0.12f);
+            var follow = Vector3.Lerp(restPoint, restPoint - pull * 0.82f, 1f);
+            follow.y = restPoint.y;
+            held.SetHeldPreview(follow, pull01, -pull);
+            DrawBand(pinchPoint, follow, pull01);
+            audio.SetPull(pull01, follow, false);
+            return false;
+        }
+
+        public void Cancel(XrAudio audio)
+        {
+            if (held != null)
+            {
+                held.ReleaseHold();
+            }
+
+            held = null;
+            Busy = false;
+            ClearBand();
+            audio?.StopLoop();
+        }
+
+        Vector3 ResolvePinch(HandPoseReader hands, out bool pinching, out bool tracked)
+        {
+            if (!hands.UsingDesktopFallback)
+            {
+                var hand = hands.Right.Tracked ? hands.Right : hands.Left;
+                tracked = hand.Tracked;
+                pinching = hand.Pinching;
+                return (hand.ThumbTip.position + hand.IndexTip.position) * 0.5f;
+            }
+
+            tracked = true;
+            pinching = hands.DesktopHeld;
+            return hands.DesktopPoint;
+        }
+
+        static XrEraser FindNear(IReadOnlyList<XrEraser> erasers, int playerIndex, Vector3 point)
+        {
+            XrEraser best = null;
+            var bestDistance = 0.07f;
+            for (var i = 0; i < erasers.Count; i++)
+            {
+                var eraser = erasers[i];
+                if (eraser == null || eraser.Fallen || eraser.Index != playerIndex)
+                {
+                    continue;
+                }
+
+                var distance = Vector3.Distance(eraser.transform.position, point);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = eraser;
+                }
+            }
+
+            return best;
+        }
+
+        void DrawBand(Vector3 from, Vector3 to, float amount)
+        {
+            band.enabled = true;
+            band.SetPosition(0, from);
+            band.SetPosition(1, to);
+            var stripe = 0.004f + amount * 0.006f;
+            band.startWidth = stripe;
+            band.endWidth = stripe * 0.7f;
+        }
+
+        void ClearBand()
+        {
+            if (band != null)
+            {
+                band.enabled = false;
+            }
+        }
+    }
+
+    public sealed class FingerFlickController : MonoBehaviour
+    {
+        public FlickPoseState State { get; private set; } = FlickPoseState.Idle;
+        public float Charge01 { get; private set; }
+        public Vector3 LastDirection { get; private set; } = Vector3.forward;
+        public int ShotCount { get; private set; }
+
+        float chargeStarted;
+        float cooldownUntil;
+        XrEraser target;
+        bool desktopArmed;
+
+        public bool Tick(
+            HandPoseReader hands,
+            BoardFrame board,
+            IReadOnlyList<XrEraser> erasers,
+            int playerIndex,
+            XrAudio audio,
+            out ShotCommand shot)
+        {
+            shot = default;
+            if (!board.Locked)
+            {
+                ResetState(FlickPoseState.Idle, audio);
+                return false;
+            }
+
+            if (Time.unscaledTime < cooldownUntil)
+            {
+                State = FlickPoseState.Cooldown;
+                return false;
+            }
+
+            var sample = hands.UsingDesktopFallback ? default : (hands.Right.Tracked ? hands.Right : hands.Left);
+            var tracked = hands.UsingDesktopFallback || sample.Tracked;
+            if (!tracked)
+            {
+                ResetState(FlickPoseState.TrackingLost, audio);
+                return false;
+            }
+
+            var keyboard = Keyboard.current;
+            var armed = hands.UsingDesktopFallback
+                ? keyboard != null && keyboard.fKey.isPressed && hands.DesktopEraser != null && hands.DesktopEraser.Index == playerIndex
+                : IsArmed(sample);
+            var indexPoint = hands.UsingDesktopFallback ? hands.DesktopPoint : sample.IndexTip.position;
+
+            switch (State)
+            {
+                case FlickPoseState.Idle:
+                case FlickPoseState.TrackingLost:
+                case FlickPoseState.Released:
+                    if (armed)
+                    {
+                        target = FindNear(erasers, playerIndex, indexPoint);
+                        if (target != null)
+                        {
+                            State = FlickPoseState.Armed;
+                            chargeStarted = Time.unscaledTime;
+                            Charge01 = 0f;
+                            desktopArmed = hands.UsingDesktopFallback;
+                        }
+                    }
+
+                    break;
+                case FlickPoseState.Armed:
+                case FlickPoseState.Charging:
+                    if (!armed)
+                    {
+                        if (target != null && Charge01 > 0.12f)
+                        {
+                            LastDirection = ResolveDirection(hands, sample, board);
+                            shot = new ShotCommand
+                            {
+                                LocalDirection = board.DirectionToLocal(LastDirection),
+                                Power01 = Charge01,
+                                LocalContact = board.ToLocal(target.transform.position),
+                                Kind = ShotKind.Flick,
+                                EraserIndex = target.Index
+                            };
+                            target.ReleaseHold();
+                            ShotCount++;
+                            State = FlickPoseState.Released;
+                            cooldownUntil = Time.unscaledTime + 0.35f;
+                            audio.StopLoop();
+                            target = null;
+                            Charge01 = 0f;
+                            return true;
+                        }
+
+                        ResetState(FlickPoseState.Idle, audio);
+                        break;
+                    }
+
+                    State = FlickPoseState.Charging;
+                    Charge01 = Mathf.Clamp01((Time.unscaledTime - chargeStarted) / 1.1f);
+                    LastDirection = ResolveDirection(hands, sample, board);
+                    target?.SetChargePreview(Charge01);
+                    audio.SetPull(Charge01, target != null ? target.transform.position : indexPoint, true);
+                    break;
+                case FlickPoseState.Cooldown:
+                    break;
+                default:
+                    throw new System.ArgumentOutOfRangeException(nameof(State), State, null);
+            }
+
+            return false;
+        }
+
+        public void ResetMeter()
+        {
+            ShotCount = 0;
+            State = FlickPoseState.Idle;
+            Charge01 = 0f;
+        }
+
+        static bool IsArmed(HandSample sample)
+        {
+            var thumbToIndex = Vector3.Distance(sample.ThumbTip.position, sample.IndexTip.position);
+            return thumbToIndex < 0.026f && !sample.Pinching ? thumbToIndex < 0.022f : thumbToIndex < 0.024f;
+        }
+
+        Vector3 ResolveDirection(HandPoseReader hands, HandSample sample, BoardFrame board)
+        {
+            Vector3 direction;
+            if (hands.UsingDesktopFallback)
+            {
+                direction = board.Forward;
+                var mouse = Mouse.current;
+                if (mouse != null)
+                {
+                    var delta = mouse.delta.ReadValue();
+                    direction = (board.Right * delta.x + board.Forward * delta.y);
+                    if (direction.sqrMagnitude < 0.0001f)
+                    {
+                        direction = LastDirection.sqrMagnitude > 0.0001f ? LastDirection : board.Forward;
+                    }
+                }
+            }
+            else
+            {
+                direction = sample.IndexProximal.position - sample.Wrist.position;
+            }
+
+            direction = Vector3.ProjectOnPlane(direction, board.Up);
+            if (direction.sqrMagnitude < 0.0001f)
+            {
+                direction = board.Forward;
+            }
+
+            return direction.normalized;
+        }
+
+        static XrEraser FindNear(IReadOnlyList<XrEraser> erasers, int playerIndex, Vector3 point)
+        {
+            XrEraser best = null;
+            var bestDistance = 0.08f;
+            for (var i = 0; i < erasers.Count; i++)
+            {
+                var eraser = erasers[i];
+                if (eraser == null || eraser.Fallen || eraser.Index != playerIndex)
+                {
+                    continue;
+                }
+
+                var distance = Vector3.Distance(eraser.transform.position, point);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = eraser;
+                }
+            }
+
+            return best;
+        }
+
+        void ResetState(FlickPoseState state, XrAudio audio)
+        {
+            target?.ReleaseHold();
+            target = null;
+            Charge01 = 0f;
+            State = state;
+            audio?.StopLoop();
+        }
+    }
+}
