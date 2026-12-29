@@ -34,20 +34,31 @@ Test in the Unity Editor until AURA hardware is available.
 3. Open the `EraserWars` folder in Unity Hub with `6000.6.9f1`.
 4. Play `Assets/KeshipinXr/Scenes/KeshipinXr.unity`.
 
-If hands are not tracked, use the desktop fallback: WASD to move, right mouse to look, left mouse to pinch or place, and hold F to charge a flick.
+In the Editor, if hands are not tracked, use the desktop fallback: WASD to move, right mouse to look, left mouse to pinch or place, and hold F to charge a flick.
+The fallback is off in Android builds.
 
 Editor Play Mode uses AR Foundation XR Simulation on Standalone.
-Android device builds are planned to use OpenXR.
+
+## Build an Android APK
+
+Android builds use OpenXR with Vulkan, IL2CPP, and ARM64.
+Unity rejects Android builds when the project path contains non-ASCII characters.
+Keep the project in an ASCII-only path, or map its parent folder to a drive letter with `subst` and open it from there.
+
+1. Choose `Keshipin XR > Configure Android OpenXR`.
+2. Choose `Keshipin XR > Build Android APK`. The output is `Builds/KESHIPIN-XR.apk`.
+
+The same steps run in batch mode through `KeshipinXr.Editor.XrProjectSetup.ConfigureAndBuildAndroidApk` with `-buildTarget Android`.
 
 ## Folder layout
 
 ```text
 Assets/
   KeshipinXr/
-    Runtime/     Match, board, hands, CPU, watch UI, audio
-    Editor/      Package install, OpenXR setup, play probe
+    Runtime/     Match, board, hands, CPU, glass UI, audio
+    Editor/      Package install, OpenXR setup, APK build, play probe
     Scenes/      KeshipinXr.unity and FlickMeter.unity
-    Resources/   Runtime sound effects loaded by name
+    Resources/   Models, shaders, fonts, and sounds loaded by name
     Simulation/  XR Simulation environment prefab
   XR/            XR Management, OpenXR, and simulation settings
   Plugins/Android/
@@ -55,11 +66,38 @@ Assets/
 Packages/
 ProjectSettings/
 tools/
+  export_game_meshes.py
   generate_sfx.py
 ```
 
 `KeshipinXr.Runtime` and `KeshipinXr.Editor` are the only game assemblies.
 PC folders such as `Assets/_Project`, classroom scenes, Fish-Net, and Steam files are not on this branch.
+
+## Visuals and UI
+
+The board models in `Assets/KeshipinXr/Resources/KeshipinXr/Models/` are exported from the geometry in the proposal's concept renders.
+Regenerate them with Blender 4.2:
+
+```powershell
+blender -b -P tools/export_game_meshes.py -- Assets/KeshipinXr/Resources/KeshipinXr/Models
+```
+
+`BoardSurface.shader` draws the models without scene lights, including the cyan hologram obstacles and cracked ice.
+The ruler and cup use the same hologram style as the book and pencil case.
+
+Menus, settings, the watch, the Ice Field card, and the turn HUD share the widgets in `Runtime/Ui/`.
+`UiGlass.shader` draws squircle, capsule, and circle glass surfaces.
+The menus stay fixed in space, and each screen highlights at most one primary action.
+Text uses Zen Kaku Gothic New, whose license is in `Resources/KeshipinXr/Fonts/OFL.txt`.
+
+## Verify in the Editor
+
+`KeshipinXr.Editor.XrPlayProbe.RunVerification` plays through the scenes in batch mode and drives input from code.
+It writes a report and screenshots to `Logs/keshipin-verify/`.
+
+```powershell
+& 'C:\Program Files\Unity\Hub\Editor\6000.6.9f1\Editor\Unity.exe' -batchmode -projectPath . -executeMethod KeshipinXr.Editor.XrPlayProbe.RunVerification -logFile Logs\verify.log
+```
 
 ## Sound effects
 

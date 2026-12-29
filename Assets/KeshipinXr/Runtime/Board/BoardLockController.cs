@@ -20,6 +20,10 @@ namespace KeshipinXr
         {
             planeManager = planesManager;
             anchorManager = anchors;
+            if (anchorManager != null)
+            {
+                anchorManager.enabled = XrAndroidPermissions.HasScenePermission();
+            }
             Root = new GameObject("BoardRoot").transform;
             Root.SetParent(null, false);
             BuildVisual();
@@ -29,7 +33,12 @@ namespace KeshipinXr
         {
             if (planeManager != null)
             {
-                planeManager.enabled = detecting;
+                planeManager.enabled = detecting && XrAndroidPermissions.HasScenePermission();
+            }
+
+            if (anchorManager != null && !anchorManager.enabled && XrAndroidPermissions.HasScenePermission())
+            {
+                anchorManager.enabled = true;
             }
         }
 

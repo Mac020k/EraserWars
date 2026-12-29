@@ -1,5 +1,7 @@
 using System.IO;
 using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEditor.XR.Management;
 using UnityEditor.XR.Management.Metadata;
@@ -21,13 +23,47 @@ namespace KeshipinXr.Editor
 
         public static void ConfigureAndBuild()
         {
-            ConfigureLoaders();
-            ConfigureFeatures();
-            ConfigureSimulationEnvironment();
-            BuildScenes();
-            AssetDatabase.SaveAssets();
+            ConfigureProject();
             Debug.Log("KESHIPIN XR project setup complete.");
             EditorApplication.Exit(0);
+        }
+
+        [MenuItem("Keshipin XR/Configure Android OpenXR")]
+        public static void ConfigureFromMenu()
+        {
+            ConfigureProject();
+            Debug.Log("KESHIPIN XR project setup complete.");
+        }
+
+        [MenuItem("Keshipin XR/Build Android APK")]
+        public static void BuildAndroidApkFromMenu()
+        {
+            var report = BuildAndroidApk();
+            Debug.Log("KESHIPIN XR Android build " + report.summary.result + " " + report.summary.outputPath);
+        }
+
+        public static void ConfigureAndBuildAndroidApk()
+        {
+            ConfigureProject();
+            var report = BuildAndroidApk();
+            var ok = report.summary.result == BuildResult.Succeeded;
+            Debug.Log(ok
+                ? "KESHIPIN XR Android APK succeeded: " + report.summary.outputPath
+                : "KESHIPIN XR Android APK failed: " + report.summary.result);
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+
+        static void ConfigureProject()
+        {
+            ConfigureLoaders();
+            ConfigureFeatures();
+            ConfigureAndroidPlayer();
+            ConfigureSimulationEnvironment();
+            if (!File.Exists(PlayScenePath) || !File.Exists(MeterScenePath))
+            {
+                BuildScenes();
+            }
+            AssetDatabase.SaveAssets();
         }
 
         public static void CompileCheck()
@@ -130,10 +166,54 @@ namespace KeshipinXr.Editor
             EnableFeatureId(group, "com.unity.openxr.feature.arfoundation-spatialentities-setup", true);
             Enable<SpatialPlaneFeature>(settings, true);
             Enable<SpatialAnchorFeature>(settings, true);
-            Enable<ARPlaneFeature>(settings, false);
-            Enable<ARFaceFeature>(settings, false);
+            foreach (var unused in new[] { "plane", "anchor", "face", "raycast", "occlusion", "scene-meshing", "bounding-box", "camera" })
+            {
+                EnableFeatureId(group, "com.unity.openxr.feature.arfoundation-androidxr-" + unused, false);
+            }
+
+            if (group == BuildTargetGroup.Android)
+            {
+                EnableFeatureId(group, AndroidXRSupportFeature.featureId, true);
+                EnableFeatureId(group, "AndroidXR-OpenXRLifeCycle", true);
+                EnableFeatureId(group, "com.unity.openxr.feature.input.handinteraction", true);
+            }
             EditorUtility.SetDirty(settings);
             Debug.Log("KESHIPIN XR OpenXR features configured for " + group + " count=" + settings.GetFeatures().Length);
+        }
+
+        static void ConfigureAndroidPlayer()
+        {
+            PlayerSettings.runInBackground = true;
+            PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.GameActivity;
+            PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
+            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.mac020k.keshipinxr");
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            EditorUserBuildSettings.buildAppBundle = false;
+            PlayerSettings.Android.resizeableActivity = true;
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { UnityEngine.Rendering.GraphicsDeviceType.Vulkan });
+
+            var pipeline = new SerializedObject(AssetDatabase.LoadMainAssetAtPath("Assets/Settings/Mobile_RPAsset.asset"));
+            pipeline.FindProperty("m_SupportsHDR").boolValue = false;
+            pipeline.ApplyModifiedPropertiesWithoutUndo();
+            var renderer = new SerializedObject(AssetDatabase.LoadMainAssetAtPath("Assets/Settings/Mobile_Renderer.asset"));
+            renderer.FindProperty("postProcessData").objectReferenceValue = null;
+            renderer.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        static BuildReport BuildAndroidApk()
+        {
+            Directory.CreateDirectory("Builds");
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { PlayScenePath },
+                locationPathName = "Builds/KESHIPIN-XR.apk",
+                target = BuildTarget.Android,
+                targetGroup = BuildTargetGroup.Android,
+                options = BuildOptions.None
+            };
+            return BuildPipeline.BuildPlayer(options);
         }
 
         static void Enable<T>(OpenXRSettings settings, bool enabled) where T : UnityEngine.XR.OpenXR.Features.OpenXRFeature

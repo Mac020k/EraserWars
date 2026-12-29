@@ -58,6 +58,7 @@ namespace KeshipinXr
         public void Boot()
         {
             settings = XrSettings.Load();
+            XrAndroidPermissions.RequestIfNeeded();
             BuildRig();
             BuildSystems();
             ShowScreen(AppScreen.MainMenu);
